@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-# m3y_mixing_gradient.py — macOS port: Feishu #82/#83/#84 Add Mix Gradient.
-# feishu: baseline#82 baseline#83 baseline#84  (macOS port; corresponds to the
-#         enabled Windows m3y_mixing_gradient, registered in
-#         cases.MACOS_BASELINE)
+# m3y_mixing_gradient.py — macOS port: Feishu #86 Gradient add + direction.
+# feishu: baseline#86  (macOS port; corresponds to the enabled Windows
+#         m3y_mixing_gradient, registered in cases.MACOS_BASELINE)
+#
+# Feishu #86 expected:
+#   default bottom-to-top (bottom layer -> top layer), start 80%A+20%B,
+#   end 20%A+80%B with linear interpolation, swap reverses B->A, and the
+#   mixing/paint list shows the new FN->FM scheme.
 #
 # Windows assertions:
 #   - the Gradient tab shows two rows and the Mix Effect card (no Ratio bar)
@@ -89,6 +93,29 @@ def crop_diff(a, b, rect) -> float:
     return changed / max(1, n)
 
 
+def gradient_state(driver, win):
+    """Top/middle/bottom RGB of the Mix Effect card (window-relative)."""
+    f = driver.capture(win)
+    return {
+        "top": f.pixel(522, 360)[:3],
+        "mid": f.pixel(522, 425)[:3],
+        "bot": f.pixel(522, 490)[:3],
+    }
+
+
+def mid_between(top, mid, bot, tol: int = 30) -> bool:
+    return all(min(top[i], bot[i]) - tol <= mid[i]
+               <= max(top[i], bot[i]) + tol for i in range(3))
+
+
+def is_yellowish(c) -> bool:
+    return c[0] > 150 and c[1] > 150 and c[2] < 110
+
+
+def is_tealish(c) -> bool:
+    return c[0] < 90 and c[1] > 140 and c[2] > 120
+
+
 def make_compatible(driver, win, dlg):
     driver.click(win.rect.x + 566, win.rect.y + 255)
     time.sleep(1.0)
@@ -154,6 +181,14 @@ def main() -> int:
         rep.check("mix effect card present", "mix effect" in text,
                   "Mix Effect" if "mix effect" in text else "missing")
         rep.check("compatible rows selectable", make_compatible(driver, win, dlg))
+        g0 = gradient_state(driver, win)
+        rep.log(f"[INFO] default gradient={g0}")
+        rep.check("#86 默认底层→顶层（底 F3 青 / 顶 F2 黄）",
+                  is_yellowish(g0["top"]) and is_tealish(g0["bot"]),
+                  f"top={g0['top']} bot={g0['bot']}")
+        rep.check("#86 渐变中间为线性过渡",
+                  mid_between(g0["top"], g0["mid"], g0["bot"]),
+                  f"{g0}")
         driver.capture(win).save_png(OUT / "gradient.png")
         driver.click(win.rect.x + 672, win.rect.y + 707)   # OK
         time.sleep(2.0)
@@ -212,8 +247,17 @@ def main() -> int:
         text = " ".join(w.text for w in ws).lower()
         rep.check("Edit Mix 为 Gradient 内容", "mix effect" in text
                   and "mixing ratio" not in text, text[:120])
+        g_before = gradient_state(driver, win)
         driver.click(win.rect.x + 734, win.rect.y + 186)
         time.sleep(1.2)
+        g_after = gradient_state(driver, win)
+        rep.log(f"[INFO] swap {g_before} -> {g_after}")
+        rep.check("#86 切换方向后 B→A 反转（顶 F3 青 / 底 F2 黄）",
+                  is_tealish(g_after["top"]) and is_yellowish(g_after["bot"])
+                  and mid_between(g_after["top"], g_after["mid"],
+                                  g_after["bot"]),
+                  f"top={g_after['top']} mid={g_after['mid']} "
+                  f"bot={g_after['bot']}")
         driver.click(win.rect.x + 672, win.rect.y + 709)   # OK
         time.sleep(2.0)
         ents2 = labels(driver, win)
@@ -237,7 +281,7 @@ def main() -> int:
                 rep.check("close", close_app(driver, app, win))
             except Exception as exc:  # noqa: BLE001
                 rep.check("close", False, f"{type(exc).__name__}: {exc}")
-        exit_code = rep.save({"covered": ["#82", "#83", "#84"]})
+        exit_code = rep.save({"covered": ["#86"]})
     return exit_code
 
 
