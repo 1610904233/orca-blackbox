@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
-# m4i_mixing_slice.py — macOS port: Feishu #89/#157 mixed-slice + export.
-# feishu: baseline#89 baseline#157  (macOS port; corresponds to the enabled
-#         Windows m4i_mixing_slice, registered in cases.MACOS_BASELINE)
+# m4i_mixing_slice.py — macOS port: Feishu #89 four-mode mixed slice/export.
+# feishu: baseline#89  (macOS port; corresponds to the enabled Windows
+#         m4i_mixing_slice, registered in cases.MACOS_BASELINE)
+# #157 (painted multi-material print/upload + device chain) is NOT claimed.
+#
+# Feishu #89 expected:
+#   four mode schemes (Ratio/Cycle/Match/Gradient), slice, and the mixed
+#   part of the gcode matches the schemes (filament order/colour/wipe tower).
+#   Print/upload is manual on macOS; this case covers the four definitions
+#   embedded in the sliced gcode, not the physical print.
 #
 # Windows assertions:
 #   two schemes of DIFFERENT modes are registered (Ratio 50/50 + Gradient),
@@ -46,6 +53,8 @@ from mac_common import (  # noqa: E402
     wait_for_model,
 )
 import mac_gcode  # noqa: E402
+import ApplicationServices as AS  # noqa: E402
+from harness.platform.macos import _ax_perform, _ax_set  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m4i"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
@@ -103,6 +112,25 @@ def make_compatible(driver, win, dlg):
     time.sleep(1.5)
     text = " ".join(w.text for w in dlg_words(driver, win, dlg)).lower()
     return "cannot be mixed" not in text
+
+
+def set_text(driver, dlg, text: str) -> bool:
+    fld = next((c for c in driver.controls(dlg)
+                if c.role == "AXTextField" and c.handle is not None), None)
+    if fld is None:
+        return False
+    _ax_set(fld.handle, AS.kAXValueAttribute, text)
+    time.sleep(0.3)
+    if "AXConfirm" in (fld.actions or ()):
+        _ax_perform(fld.handle, "AXConfirm")
+    time.sleep(1.5)
+    return True
+
+
+def open_add_mix(driver, app, win):
+    driver.click(win.rect.x + ADD_BTN[0], win.rect.y + ADD_BTN[1])
+    time.sleep(1.5)
+    return mix_window(driver, app, win, "add mix")
 
 
 def main() -> int:
@@ -185,6 +213,52 @@ def main() -> int:
                   f"entries={[t for t, _r in ents2]}")
         driver.capture(win).save_png(OUT / "entries.png")
 
+        # --- Cycle scheme -------------------------------------------------
+        dlg3 = open_add_mix(driver, app, win)
+        rep.check("add mix dialog opens (Cycle)", dlg3 is not None)
+        if dlg3 is None:
+            return rep.save({"stage": "dialog-cycle"})
+        driver.click(win.rect.x + 540, win.rect.y + 105)   # Cycle tab
+        time.sleep(1.2)
+        rep.check("Cycle pattern 234 set",
+                  set_text(driver, dlg3, "234"))
+        driver.click(win.rect.x + 672, win.rect.y + 707)   # OK
+        time.sleep(2.0)
+        ents3 = labels(driver, win)
+        cycle_new = [e for e in ents3
+                     if "34%" in e[0]
+                     and e[0] not in {t for t, _r in ents2}]
+        rep.check("Cycle 方案已注册", len(cycle_new) == 1,
+                  f"entries={[t for t, _r in ents3]}")
+
+        # --- Match scheme -------------------------------------------------
+        dlg4 = open_add_mix(driver, app, win)
+        rep.check("add mix dialog opens (Match)", dlg4 is not None)
+        if dlg4 is None:
+            return rep.save({"stage": "dialog-match"})
+        driver.click(win.rect.x + 624, win.rect.y + 105)   # Match tab
+        time.sleep(1.2)
+        rep.check("Match hex FF5733 set",
+                  set_text(driver, dlg4, "FF5733"))
+        driver.click(win.rect.x + 672, win.rect.y + 707)   # OK
+        time.sleep(2.0)
+        ents4 = labels(driver, win)
+        match_new = [e for e in ents4
+                     if e[0] not in {t for t, _r in ents3}
+                     and "%" in e[0] and "->" not in e[0]]
+        match_label = match_new[0][0] if match_new else None
+        rep.check("Match 方案已注册", len(match_new) == 1,
+                  f"new={match_new} entries={[t for t, _r in ents4]}")
+        mode_texts = {t for t, _r in ents4}
+        rep.check("#89 四种模式混色方案已注册",
+                  len(ents4) == len(base) + 4
+                  and any("50%" in t and "+" in t for t in mode_texts)
+                  and any("->" in t for t in mode_texts)
+                  and any("34%" in t for t in mode_texts)
+                  and match_label is not None,
+                  f"entries={[t for t, _r in ents4]}")
+        driver.capture(win).save_png(OUT / "four_modes.png")
+
         # --- Slice + export ----------------------------------------------
         if not slice_and_export(driver, win, rep, gcode,
                                 [work, OUT, ARTIFACTS / "pilot",
@@ -196,9 +270,21 @@ def main() -> int:
         data = gcode.read_bytes()
         tools = mac_gcode.tool_changes(data)
         used = mac_gcode.used_filaments(data)
-        rep.log(f"[INFO] tool changes={tools} used={used}")
+        text = gcode.read_text(errors="replace")
+        m = re.search(r"^; mixed_filament_definitions = (.*)$", text, re.M)
+        defs = [d for d in (m.group(1).split(";") if m else []) if d.strip()]
+        rep.log(f"[INFO] tool changes={tools} used={used} defs={defs}")
         rep.check("#50 gcode 含 >=2 种换刀指令", len(tools) >= 2,
                   f"tools={tools}")
+        rep.check("#89 gcode 含 4 种模式混色定义（>=5 条）",
+                  len(defs) >= 5, f"defs={len(defs)} {defs}")
+        rep.check("#89 gcode 含渐变 80/20 定义（cm3/r1）",
+                  any("cm3" in d and "0.8000" in d for d in defs),
+                  f"defs={defs}")
+        rep.check("#89 gcode 含擦除塔配置",
+                  "wipe_tower" in text.lower(),
+                  "wipe_tower present" if "wipe_tower" in text.lower()
+                  else "wipe_tower missing")
         rep.check("app alive", app.alive())
 
         alive_before = app.alive()
@@ -215,7 +301,7 @@ def main() -> int:
                 rep.check("close", close_app(driver, app, win))
             except Exception as exc:  # noqa: BLE001
                 rep.check("close", False, f"{type(exc).__name__}: {exc}")
-        exit_code = rep.save({"covered": ["#89", "#157"]})
+        exit_code = rep.save({"covered": ["#89"]})
     return exit_code
 
 
