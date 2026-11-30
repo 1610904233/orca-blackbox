@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-# m4d_mixing_filops.py — macOS port: Feishu #88/#159 physical-filament
-# operations against mixing state.
-# feishu: baseline#88 baseline#159  (macOS port; corresponds to the enabled
-#         Windows m4d_mixing_filops, registered in cases.MACOS_BASELINE)
+# m4d_mixing_filops.py — macOS port: Feishu #88 physical-filament deletion
+# against mixing state (plus the Windows #46 merge extra).
+# feishu: baseline#88  (macOS port; corresponds to the enabled Windows
+#         m4d_mixing_filops, registered in cases.MACOS_BASELINE)
+# #159 (login/local print) is unrelated and is NOT claimed here.
 #
 # Windows assertions:
 #   - the Filaments-row trash deletes the LAST filament
@@ -13,7 +14,14 @@
 #   - deleting down to one filament hides the Color Mixing panel and the trash
 #   - the mixing entry's Options menu offers Edit / Merge with / Delete;
 #     merging the entry into a PHYSICAL filament removes the entry and leaves
-#     the physical set untouched
+#     the physical set untouched (Windows #46 extra)
+#
+# Feishu #88 expected:
+#   1. only one filament left -> add-mixing control hidden;
+#   2. deleting a referenced filament -> warning confirmation;
+#   3. Cancel -> nothing deleted; OK -> filament + scheme + model paint
+#      removed.  The macOS cascade check also compares the plate canvas
+#      before/after so the painted model is covered, not only the sidebar.
 #
 # macOS mapping (two sessions):
 #   trash      -> middle Filaments-header icon at window-relative (378,375)
@@ -94,6 +102,23 @@ def warning_words(driver, win, w):
              w.rect.w, w.rect.h))
 
 
+CANVAS = Rect(430, 80, 770, 620)   # plate/model area, window-relative
+
+
+def frame_diff(a, b, rect: Rect, threshold: int = 40) -> float:
+    n = changed = 0
+    for y in range(int(rect.y), int(rect.bottom), 2):
+        for x in range(int(rect.x), int(rect.right), 2):
+            if y >= a.height or x >= a.width or y >= b.height or x >= b.width:
+                continue
+            i = (y * a.width + x) * 4
+            d = max(abs(a.data[i + c] - b.data[i + c]) for c in range(3))
+            n += 1
+            if d > threshold:
+                changed += 1
+    return changed / max(1, n)
+
+
 def click_button(driver, win, words, label):
     target = next((q for q in words
                    if q.text.strip().lower() == label.lower()), None)
@@ -157,6 +182,8 @@ def delete_session(driver, datadir, rep) -> None:
         rep.check("B 载入 + 基线（5 耗材 + 方案）", ok
                   and rows(driver, win) == 5 and scheme_present(driver, win),
                   f"rows={rows(driver, win)}")
+        before_delete = driver.capture(win)
+        before_delete.save_png(OUT / "before_delete.png")
         click_trash(driver, win)
         silent1 = warning_window(driver, app, win) is None
         rep.check("B 删除 F5 静默、方案保留",
@@ -194,11 +221,16 @@ def delete_session(driver, datadir, rep) -> None:
             rep.check("B 再次删除弹出 Warning", False, "no second dialog")
             return
         words2 = warning_words(driver, win, warn2)
+        ok_cascade = click_button(driver, win, words2, "OK")
+        after_delete = driver.capture(win)
+        after_delete.save_png(OUT / "after_cascade.png")
         rep.check("B OK 级联删除方案",
-                  click_button(driver, win, words2, "OK")
-                  and rows(driver, win) == 2
+                  ok_cascade and rows(driver, win) == 2
                   and not scheme_present(driver, win),
                   f"rows={rows(driver, win)} scheme={scheme_present(driver, win)}")
+        changed = frame_diff(before_delete, after_delete, CANVAS)
+        rep.check("#88 级联删除后模型涂色同步移除",
+                  changed > 0.005, f"canvas changed={changed:.4f}")
 
         click_trash(driver, win)
         panel = [w for w in ocr_win(driver, win)
@@ -253,7 +285,7 @@ def main() -> int:
                            capture_output=True)
         except Exception:
             pass
-        exit_code = rep.save({"covered": ["#88", "#159"]})
+        exit_code = rep.save({"covered": ["#88"]})
     return exit_code
 
 
