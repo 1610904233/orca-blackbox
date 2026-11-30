@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 # m3e_preset_switch.py — macOS port: Feishu #166 print-preset switch ->
-# gcode header follows.
-# feishu: baseline#166  (macOS port; corresponds to the enabled Windows
-#         m3e_preset_switch, registered in cases.MACOS_BASELINE)
+# gcode header follows; Feishu #182 Compare presets.
+# feishu: baseline#166 baseline#182  (macOS port; corresponds to the enabled
+#         Windows m3e_preset_switch, registered in cases.MACOS_BASELINE)
 #
 # The Windows case is also mapped to #159 (login -> local print / pause /
-# logout device chain) and #182 (Prepare -> compare process presets).  This
-# macOS local sandbox only performs the #166 preset switch; #159/#182 are
-# separate scenarios and are not claimed here.
+# logout device chain) and #182 (Prepare -> compare process presets).  The
+# macOS port covers #166 and #182; #159's login/print/logout chain is manual.
+#
+# #182 (Prepare -> Compare presets):
+#   Process header A/B icon -> 'Compare presets' dialog with left/right
+#   printer, filament and process selectors.  Defaults are identical (no
+#   diff table); switching the right filament to Snapmaker PLA Silk and the
+#   right process to 0.24mm Standard expands the 'Left Preset Value' /
+#   'Right Preset Value' difference table.  The printer selector lists the
+#   U1 nozzle variants but is not switchable in this build; the test switches
+#   the consumable type and the process preset, which is what produces the
+#   visible process deltas.
 #
 # Windows assertions:
 #   slice+export with the default print preset (0.40 Standard for the U1 0.8
@@ -44,6 +53,7 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
         sys.path.insert(0, path)
 
 from harness.platform.factory import get_driver  # noqa: E402
+from harness.platform.macos_ocr import recognize_text  # noqa: E402
 from mac_common import (  # noqa: E402
     ARTIFACTS, Reporter, close_app, launch_and_focus, slice_and_export,
     wait_for_model,
@@ -53,6 +63,10 @@ import m8f_nozzle_flow as c8f  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m3e"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
+COMPARE_ICON = (403, 609)      # A/B icon in the Process header (1200x800)
+COMPARE_TITLE = "Compare presets"
+RIGHT_X_OFF = 551              # dialog-relative x of the right column
+ROW_Y_OFF = (90, 120, 150)     # printer / filament / process rows
 
 
 def layer_height(path: Path):
@@ -101,6 +115,85 @@ def switch_to_024(driver, win, rep) -> bool:
         time.sleep(0.5)
     driver.send_key("escape")
     return False
+
+
+def compare_dialog(driver, app):
+    return next((w for w in driver.windows_for_pid(app.pid)
+                 if w.on_screen
+                 and (w.title or "").strip() == COMPARE_TITLE), None)
+
+
+def screen_text(driver):
+    return " ".join(w.text.lower()
+                    for w in recognize_text(driver.capture_screen()))
+
+
+def pick_popup(driver, x, y, needle):
+    """Click a compare-dialog dropdown, then its popup row with needle."""
+    driver.click(x, y)
+    time.sleep(1.2)
+    words = recognize_text(driver.capture_screen())
+    target = next((w for w in words if needle in w.text.lower()
+                   and w.rect.x > 1100 and w.rect.y > 500), None)
+    if target is None:
+        return None
+    driver.click(target.rect.center[0], target.rect.center[1])
+    time.sleep(2.0)
+    return target.text.strip()
+
+
+def compare_presets(driver, app, win, rep) -> bool:
+    """Feishu #182: open Compare presets, switch consumable + process, see diff."""
+    driver.click(win.rect.x + COMPARE_ICON[0], win.rect.y + COMPARE_ICON[1])
+    time.sleep(2.0)
+    dlg = compare_dialog(driver, app)
+    rep.check("#182 打开 Compare presets 对话框", dlg is not None,
+              f"rect={dlg.rect.to_xywh()}" if dlg else "not found")
+    if dlg is None:
+        return False
+    text = screen_text(driver)
+    rep.check("#182 显示左右预设比较列",
+              "select presets to compare" in text
+              and "snapmaker u1" in text,
+              f"dialog={dlg.rect.to_xywh()}")
+    rep.check("#182 默认左右预设一致（无差值表）",
+              "left preset value" not in text, "no diff table")
+    driver.capture_screen().save_png(OUT / "compare_default.png")
+
+    dx, dy = dlg.rect.x, dlg.rect.y
+    picked = pick_popup(driver, dx + RIGHT_X_OFF, dy + ROW_Y_OFF[1], "silk")
+    rep.check("#182 右侧耗材切换为 Snapmaker PLA Silk", picked is not None,
+              str(picked))
+    text = screen_text(driver)
+    rep.check("#182 切换耗材后展示预设差值",
+              "left preset value" in text and "right preset value" in text,
+              "Left/Right Preset Value present")
+    driver.capture_screen().save_png(OUT / "compare_filament.png")
+
+    dlg = compare_dialog(driver, app) or dlg
+    dx, dy = dlg.rect.x, dlg.rect.y
+    picked = pick_popup(driver, dx + RIGHT_X_OFF, dy + ROW_Y_OFF[2], "0.24mm")
+    rep.check("#182 右侧工艺切换为 0.24mm Standard", picked is not None,
+              str(picked))
+    text = screen_text(driver)
+    rep.check("#182 切换工艺后展示工艺差值",
+              "left preset value" in text and "right preset value" in text
+              and "0.24" in text, "0.24 + Left/Right Preset Value present")
+    driver.capture_screen().save_png(OUT / "compare_process.png")
+
+    try:
+        driver.close_window(dlg)
+    except Exception:
+        pass
+    time.sleep(1.0)
+    gone = compare_dialog(driver, app) is None
+    if not gone:
+        driver.click(dlg.rect.x + 10, dlg.rect.y + 7)
+        time.sleep(1.0)
+        gone = compare_dialog(driver, app) is None
+    rep.check("#182 关闭 Compare presets 对话框", gone,
+              "closed" if gone else "still open")
+    return gone
 
 
 def main() -> int:
@@ -156,6 +249,7 @@ def main() -> int:
                   and "0.40" in pid_a, f"{lh_a} {pid_a}")
 
         rep.check("回到 Prepare 页", c8f.prepare_tab(driver, win))
+        compare_presets(driver, app, win, rep)
         rep.check("切换到 0.24 预设", switch_to_024(driver, win, rep))
         time.sleep(1.5)
         if not slice_and_export(driver, win, rep, g_b, roots):
@@ -183,7 +277,8 @@ def main() -> int:
                 rep.check("close", close_app(driver, app, win))
             except Exception as exc:  # noqa: BLE001
                 rep.check("close", False, f"{type(exc).__name__}: {exc}")
-        exit_code = rep.save({"covered": ["#166"]})
+        exit_code = rep.save({"covered": ["#166", "#182"],
+                              "partial": ["#159 login/print/logout is manual"]})
     return exit_code
 
 
