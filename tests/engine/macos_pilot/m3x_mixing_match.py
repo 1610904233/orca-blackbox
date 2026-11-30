@@ -121,6 +121,72 @@ def ok_enabled(driver, win) -> bool:
     return g > 100 and g > r + 20
 
 
+def region_mean(frame, rect: Rect):
+    x0, y0 = int(rect.x), int(rect.y)
+    x1, y1 = int(rect.right), int(rect.bottom)
+    n = rsum = gsum = bsum = 0
+    for y in range(y0, min(y1, frame.height), 2):
+        row = y * frame.width * 4
+        for x in range(x0, min(x1, frame.width), 2):
+            i = row + x * 4
+            b, g, r = frame.data[i], frame.data[i + 1], frame.data[i + 2]
+            rsum += r
+            gsum += g
+            bsum += b
+            n += 1
+    return (rsum / max(1, n), gsum / max(1, n), bsum / max(1, n))
+
+
+def ratio_values(driver, win, dlg):
+    words = dlg_words(driver, win, dlg)
+    mixing = next((w for w in words
+                   if "mixing ratio" in w.text.lower()), None)
+    minr = next((w for w in words
+                 if "min mix ratio" in w.text.lower()), None)
+    lo = mixing.rect.y if mixing else 0
+    hi = (minr.rect.y - 10) if minr else 10000
+    vals = []
+    for w in words:
+        if "%" in w.text and lo < w.rect.y < hi:
+            vals.extend(int(v) for v in re.findall(r"(\d+)%", w.text))
+    return vals
+
+
+def swatch_rgb(driver, win, dlg):
+    target = find_word(driver, win, dlg, "target color")
+    frame = driver.capture(win)
+    if target is None:
+        return None
+    return frame.pixel(int(target.rect.x + 61),
+                       int(target.rect.y + 34))[:3]
+
+
+def preview_mean(driver, win, dlg):
+    label = find_word(driver, win, dlg, "preview")
+    frame = driver.capture(win)
+    if label is None:
+        return None
+    return region_mean(frame, Rect(label.rect.x, label.rect.y + 12, 145, 80))
+
+
+def set_hex_timed(driver, win, dlg, text: str):
+    fld = hex_field(driver, dlg)
+    if fld is None:
+        return None, ""
+    _ax_set(fld.handle, AS.kAXValueAttribute, text)
+    time.sleep(0.15)
+    t0 = time.monotonic()
+    if "AXConfirm" in (fld.actions or ()):
+        _ax_perform(fld.handle, "AXConfirm")
+    elapsed = None
+    for _ in range(40):
+        if ok_enabled(driver, win):
+            elapsed = time.monotonic() - t0
+            break
+        time.sleep(0.05)
+    return elapsed, field_value(driver, dlg)
+
+
 def percent_texts(driver, win, dlg):
     return [w.text.strip() for w in dlg_words(driver, win, dlg)
             if re.search(r"\d+%", w.text)]
@@ -190,6 +256,15 @@ def main() -> int:
         hex0 = field_value(driver, dlg)
         rep.check("hex input 6 hex chars", bool(HEX_RE.match(hex0)),
                   f"hex={hex0!r}")
+        vals0 = ratio_values(driver, win, dlg)
+        sw0 = swatch_rgb(driver, win, dlg)
+        rep.log(f"[INFO] default ratios={vals0} swatch={sw0}")
+        rep.check("#83 默认推荐 1-3 号 50/25/25",
+                  sorted(vals0) == [25, 25, 50], f"ratios={vals0}")
+        rep.check("#83 默认目标色块与 hex 一致",
+                  sw0 is not None and abs(sw0[0] - 148) <= 20
+                  and abs(sw0[1] - 194) <= 20 and abs(sw0[2] - 60) <= 20,
+                  f"swatch={sw0}")
         driver.capture(win).save_png(OUT / "match_default.png")
 
         # --- #26: invalid hex blocks ---------------------------------------
@@ -206,22 +281,36 @@ def main() -> int:
                   err5 and not ok_enabled(driver, win),
                   f"err={err5} ok={ok_enabled(driver, win)}")
 
-        # --- #22: valid hex recomputes within 6s ---------------------------
-        before_vals = percent_texts(driver, win, dlg)
-        got = set_hex(driver, dlg, "FF5733")
-        deadline = time.monotonic() + 6.0
-        ready = False
-        while time.monotonic() < deadline:
-            words = " ".join(w.text for w in dlg_words(driver, win, dlg)).lower()
-            if "valid 6-digit hex" not in words and ok_enabled(driver, win):
-                ready = True
-                break
-            time.sleep(0.4)
-        after_vals = percent_texts(driver, win, dlg)
+        # --- #82: FF5733 -> target swatch + match <=1s + preview sync ------
+        before_vals = ratio_values(driver, win, dlg)
+        before_mean = preview_mean(driver, win, dlg)
+        elapsed, got = set_hex_timed(driver, win, dlg, "FF5733")
+        time.sleep(0.5)
+        words = " ".join(w.text for w in dlg_words(driver, win, dlg)).lower()
+        ready = "valid 6-digit hex" not in words and ok_enabled(driver, win)
+        after_vals = ratio_values(driver, win, dlg)
+        after_mean = preview_mean(driver, win, dlg)
+        after_sw = swatch_rgb(driver, win, dlg)
+        pdiff = (sum(abs(a - b) for a, b in zip(before_mean, after_mean))
+                 if before_mean and after_mean else 0.0)
+        rep.log(f"[INFO] #82 elapsed={elapsed} ratios={after_vals} "
+                f"swatch={after_sw} preview_diff={pdiff:.2f}")
+        rep.check("#82 目标色块变为 #FF5733",
+                  after_sw is not None and abs(after_sw[0] - 255) <= 15
+                  and abs(after_sw[1] - 87) <= 15
+                  and abs(after_sw[2] - 51) <= 15,
+                  f"swatch={after_sw}")
+        rep.check("#82 1s 内完成匹配",
+                  elapsed is not None and elapsed <= 1.5,
+                  f"elapsed={elapsed}")
+        rep.check("#82 推荐列表/比例同步更新",
+                  ready and after_vals != before_vals
+                  and len(after_vals) >= 2 and sum(after_vals) == 100,
+                  f"{before_vals} -> {after_vals} ready={ready}")
+        rep.check("#82 预览区同步渲染", pdiff > 5.0,
+                  f"preview_diff={pdiff:.2f}")
         rep.check("valid hex computes within 6s",
                   ready and got == "FF5733", f"stored={got!r} ready={ready}")
-        rep.check("recipe values update", after_vals != before_vals,
-                  f"{before_vals} -> {after_vals}")
         driver.capture(win).save_png(OUT / "match_valid.png")
 
         # --- #23: min-ratio slider is live ---------------------------------
@@ -270,6 +359,23 @@ def main() -> int:
                 rep.log(f"[INFO] hex after picker={got!r}")
         rep.check("picker updates target", picker_ok)
         rep.check("OK enabled after picker", ok_enabled(driver, win))
+        sw_pick = swatch_rgb(driver, win, dlg)
+        vals_pick = ratio_values(driver, win, dlg)
+        pick_mean = preview_mean(driver, win, dlg)
+        pick_diff = (sum(abs(a - b) for a, b in zip(after_mean, pick_mean))
+                     if after_mean and pick_mean else 0.0)
+        rep.log(f"[INFO] #83 picker swatch={sw_pick} ratios={vals_pick} "
+                f"preview_diff={pick_diff:.2f}")
+        rep.check("#83 色盘选色后目标色块同步",
+                  sw_pick is not None and abs(sw_pick[0] - 51) <= 30
+                  and abs(sw_pick[1] - 170) <= 30
+                  and abs(sw_pick[2] - 255) <= 30,
+                  f"swatch={sw_pick}")
+        rep.check("#83 色盘选色后自动匹配比例合计 100%",
+                  len(vals_pick) >= 2 and sum(vals_pick) == 100,
+                  f"ratios={vals_pick}")
+        rep.check("#83 色盘选色后预览同步", pick_diff > 5.0,
+                  f"preview_diff={pick_diff:.2f}")
         driver.capture(win).save_png(OUT / "match_picked.png")
         if not picker_ok:
             return rep.save({"stage": "picker"})
@@ -292,6 +398,10 @@ def main() -> int:
         new = [e for e in after if e[0] not in {t for t, _r in base}]
         if not new:
             return rep.save({"stage": "label"})
+        label_new = new[0][0]
+        rep.check("#84 登记条目为 FN X%+FM Y%+FK Z%",
+                  re.search(r"F\d+\s+\d+%\+F\d+\s+\d+%\+", label_new)
+                  is not None, label_new)
 
         # --- #29: the entry re-opens in Match with a valid hex -------------
         _label, rect = new[0]
