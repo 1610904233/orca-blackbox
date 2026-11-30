@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# m3l_mixing_delta.py — macOS port: Feishu #22/#24 Delta-E grade tooltip on
-# the mixing mapping rows.
+# m3l_mixing_delta.py — macOS port: Feishu #91 recommended-filament area
+# (sequence 1-4 / colour type / TD value, dropdown selection) plus the
+# mapping-row Delta-E tooltip (#24/#22).
 # feishu: baseline#91  (macOS port; corresponds to the enabled Windows
 #         m3l_mixing_delta, registered in cases.MACOS_BASELINE)
 #
@@ -9,11 +10,20 @@
 #   tooltip "Color Difference: <grade> (AE=<value>)" (#24); the grade obeys
 #   the source bands Good <= 4.0, Fair <= 8.0, Poor > 8.0 (#22).
 #
+# Feishu #91 assertions (recommended-filament area, Auto mode):
+#   - Filament Setup shows four slots with sequence badges 1-4;
+#   - hovering each slot shows its colour name and TD value
+#     ("Snapmaker PLA Full Spectrum @U1 Semi-Translucent Cyan TD: 5.5");
+#   - the slot's chevron opens a filament list (official Full Spectrum
+#     colours); picking another row updates the slot's colour/TD.
+#
 # macOS mapping:
-#   the same batch dialog as m3k (separate window 'Color Mixing Match');
-#   Manual -> Start Matching -> the mapping rows render.  wx tooltips need a
-#   longer dwell here (~2.5 s); hovering window-relative (400,725) raises
-#   'Color Difference: Good (AE=0.0)'.
+#   the same batch dialog as m3k (separate window 'Color Mixing Match').
+#   Filament Setup is a 2x2 grid; the chevron sits ~47 px left of the label.
+#   Sequence digits need upscaled OCR (Vision misses the single yellow "3");
+#   a 2x fast pass reads "3 <name>" while the 6x accurate pass reads 1/2/4.
+#   wx tooltips need a ~2.6 s dwell.  After #91 the same dialog switches to
+#   Manual for the Delta-E row tooltip (window-relative 400,725).
 #
 # Artifacts: artifacts/mac/pilot/m3l/{report.log,result.json,*.png}.
 
@@ -27,6 +37,9 @@ import time
 import traceback
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 HERE = Path(__file__).resolve().parents[3]       # repo root
 ENGINE = Path(__file__).resolve().parents[1]     # tests/engine
 PILOTS = Path(__file__).resolve().parent         # tests/engine/macos_pilot
@@ -34,16 +47,18 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from harness.platform.base import Rect  # noqa: E402
+from harness.platform.base import Frame, Rect  # noqa: E402
 from harness.platform.factory import get_driver  # noqa: E402
 from harness.platform.macos_ocr import recognize_text  # noqa: E402
 from mac_common import (  # noqa: E402
     ARTIFACTS, Reporter, close_app, launch_and_focus, wait_for_model,
 )
+from m3k_mixing_match import make_04_project  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m3l"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
 HOVER_XY = (400, 725)            # first mapping row, window-relative
+SETUP_REGION = Rect(380, 195, 430, 100)   # four Filament Setup slots
 
 
 def mixing_window(driver, app, win):
@@ -74,6 +89,38 @@ def click_word(driver, win, word):
     time.sleep(1.0)
 
 
+def upscale(frame: Frame, scale: int) -> Frame:
+    img = np.frombuffer(frame.data, dtype=np.uint8).reshape(
+        frame.height, frame.width, 4)
+    big = cv2.resize(img, None, fx=scale, fy=scale,
+                     interpolation=cv2.INTER_CUBIC)
+    return Frame(big.shape[1], big.shape[0], big.tobytes())
+
+
+def hover_tip(driver, win, x, y, w=560, h=90) -> str:
+    driver.move(win.rect.x + x, win.rect.y + y)
+    time.sleep(2.6)
+    words = recognize_text(
+        driver.capture_screen(),
+        Rect(win.rect.x + x - 60, win.rect.y + y - 30, w, h))
+    return " ".join(w.text for w in words).strip()
+
+
+def popup_window(driver, app, win, dlg):
+    for w in driver.windows_for_pid(app.pid):
+        if (w.on_screen and w.id not in (win.id, dlg.id)
+                and w.layer > 0 and 800 < w.rect.area < 200000
+                and w.rect.h > 100 and w.rect.w < 400):
+            return w
+    return None
+
+
+def open_dropdown(driver, app, win, dlg, y):
+    driver.click(win.rect.x + 395, win.rect.y + y)
+    time.sleep(1.5)
+    return popup_window(driver, app, win, dlg)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=None)
@@ -82,11 +129,15 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
-    if args.datadir.exists():
-        shutil.rmtree(args.datadir, ignore_errors=True)
+    for d in (args.datadir, OUT / "work"):
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
     OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "work").mkdir()
+    model = OUT / "work" / "m3l_04.3mf"
+    make_04_project(DEFAULT_MODEL, model)
     rep = Reporter(OUT)
-    rep.log("=== m3l macOS mixing Delta-E tooltip ===")
+    rep.log("=== m3l macOS #91 recommended filaments + Delta-E tooltip ===")
 
     driver = None
     app = None
@@ -96,14 +147,14 @@ def main() -> int:
         driver = get_driver()
         rep.check("driver available", True, type(driver).__name__)
         app, win = launch_and_focus(
-            driver, args.datadir, model=DEFAULT_MODEL,
+            driver, args.datadir, model=model,
             timeout_s=args.timeout, log_path=OUT / "app_launch.log")
         rep.check("launch", True,
                   f"pid={app.pid} title={win.title!r} "
                   f"rect={win.rect.to_xywh()}")
         ok, frame, frac, _seen = wait_for_model(
             driver, app, win, timeout_s=120.0, threshold=0.03)
-        rep.check("模型载入（mixed 夹具）", ok, f"colored={frac:.4f}")
+        rep.check("模型载入（0.4 mixed 夹具）", ok, f"colored={frac:.4f}")
         if not ok:
             return rep.save({"stage": "load"})
 
@@ -120,7 +171,95 @@ def main() -> int:
                   dlg.rect.to_xywh() if dlg else "")
         if dlg is None:
             return rep.save({"stage": "dialog"})
+        ws = dlg_words(driver, win, dlg)
+        rep.check("#91 默认 Match Mode = Auto（推荐耗材）",
+                  find(ws, "auto") is not None,
+                  f"mode={[w.text for w in ws if 100 < w.rect.y < 140]}")
 
+        # ---------- #91: four slots, sequence 1-4, hover TD ----------
+        names = [w for w in ws if "snapmaker pla" in w.text.lower()
+                 and 130 < w.rect.y < 330]
+        rep.check("#91 Filament Setup 展示 4 个推荐耗材槽位",
+                  len(names) == 4,
+                  f"rows={[n.rect.to_xywh() for n in names]}")
+        if len(names) != 4:
+            return rep.save({"stage": "rows"})
+        driver.capture(win).save_png(OUT / "filament_setup.png")
+
+        setup = driver.capture_screen().crop(win.rect).crop(SETUP_REGION)
+        seq_text = " ".join([
+            " ".join(w.text for w in recognize_text(
+                upscale(setup, 2), level="fast")),
+            " ".join(w.text for w in recognize_text(
+                upscale(setup, 6), level="accurate")),
+        ])
+        digits = {d for d in "1234"
+                  if re.search(rf"(?<!\d){d}(?!\d)", seq_text)}
+        rep.check("#91 序号 1-4 可见", digits == set("1234"),
+                  f"digits={sorted(digits)} ocr={seq_text!r}")
+
+        tips = []
+        for row in names:
+            tip = hover_tip(driver, win, row.rect.x + 40,
+                            row.rect.center[1])
+            tips.append(tip)
+            rep.log(f"[INFO] slot tooltip={tip!r}")
+        parsed = []
+        for tip in tips:
+            m = re.search(r"TD\s*:\s*([0-9]+(?:\.[0-9]+)?)", tip, re.I)
+            col = re.search(r"@U1\s+(.+?)\s+TD\s*:", tip, re.I)
+            parsed.append((col.group(1).strip() if col else None,
+                           float(m.group(1)) if m else None))
+        rep.check("#91 四个槽位 hover 均展示颜色类型 + TD 值",
+                  all(c and td is not None for c, td in parsed),
+                  f"parsed={parsed}")
+        driver.capture_screen().save_png(OUT / "tooltip_td.png")
+
+        # ---------- #91: chevron dropdown selects another colour ----------
+        before_tip = tips[0]
+        before_color = parsed[0][0]
+        y0 = names[0].rect.center[1]
+        selected = None
+        for attempt, idx in enumerate([1, -1, 2, 3]):
+            popup = open_dropdown(driver, app, win, dlg, y0)
+            if popup is None:
+                rep.log(f"[INFO] dropdown attempt {attempt}: no popup")
+                continue
+            if attempt == 0:
+                rep.check("#91 槽位下拉框打开", True,
+                          popup.rect.to_xywh())
+                driver.capture_screen().save_png(OUT / "dropdown.png")
+                pw = recognize_text(
+                    driver.capture_screen().crop(popup.rect))
+                options = [w for w in pw if "snapmaker" in w.text.lower()]
+                rep.check("#91 下拉框列出可选耗材颜色", len(options) >= 2,
+                          f"options={len(options)} "
+                          f"{[o.rect.to_xywh() for o in options]}")
+            else:
+                pw = recognize_text(
+                    driver.capture_screen().crop(popup.rect))
+                options = [w for w in pw if "snapmaker" in w.text.lower()]
+            if not options:
+                continue
+            target = options[idx % len(options)]
+            driver.click(popup.rect.x + target.rect.center[0],
+                         popup.rect.y + target.rect.center[1])
+            time.sleep(1.8)
+            after_tip = hover_tip(driver, win, names[0].rect.x + 40, y0)
+            m = re.search(r"@U1\s+(.+?)\s+TD\s*:", after_tip, re.I)
+            after_color = m.group(1).strip() if m else None
+            rep.log(f"[INFO] option {idx}: tip={after_tip!r}")
+            if after_tip and after_tip != before_tip \
+                    and after_color and after_color != before_color:
+                selected = (idx, after_tip, after_color)
+                break
+        driver.capture_screen().save_png(OUT / "after_pick.png")
+        rep.check("#91 下拉选择其他耗材颜色后槽位更新",
+                  selected is not None,
+                  (f"{before_color!r} -> {selected[2]!r}"
+                   if selected else "no change"))
+
+        # ---------- Delta-E tooltip after a Manual match ----------
         ws = dlg_words(driver, win, dlg)
         auto = find(ws, "auto")
         if auto is None:
