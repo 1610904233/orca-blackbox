@@ -271,6 +271,96 @@ def main() -> int:
         rep.check("cancel closes dialog", gone)
         rep.check("cancel 不注册方案", len(ents) == len(base),
                   f"{len(base)} -> {len(ents)}")
+
+        # ---------- #78: two-colour 40/60 registration ----------
+        driver.click(win.rect.x + ADD_BTN[0], win.rect.y + ADD_BTN[1])
+        time.sleep(1.5)
+        dlg = mix_window(driver, app, win, "add mix")
+        rep.check("#78 重开 Add Mix（双色登记）", dlg is not None)
+        if dlg is None:
+            return rep.save({"stage": "two-open"})
+        driver.click(win.rect.x + 566, win.rect.y + 255)
+        time.sleep(1.0)
+        driver.click(win.rect.x + 558, win.rect.y + 321)
+        time.sleep(1.5)
+        legs = legends(driver, win, dlg)
+        before_ratio = driver.capture(win)
+        driver.click(win.rect.x + 621, win.rect.y + bar_y(legs))
+        time.sleep(1.2)
+        legs2 = legends(driver, win, dlg)
+        after_ratio = driver.capture(win)
+        vals2 = sorted(v for v, _r in legs2)
+        m0 = region_mean(before_ratio, PREVIEW_CARD)
+        m1 = region_mean(after_ratio, PREVIEW_CARD)
+        rdiff = sum(abs(a - b) for a, b in zip(m0, m1))
+        rep.log(f"[INFO] #78 ratio legends={vals2} preview_diff={rdiff:.2f}")
+        rep.check("#78 调整比例时预览实时渲染", rdiff > 2.0,
+                  f"preview_diff={rdiff:.2f}")
+        rep.check("#78 系统自动校准总和 100%（40/60）",
+                  vals2 == [40, 60] and sum(vals2) == 100,
+                  f"legends={vals2}")
+        rep.check("#78 双色 OK 可用", ok_enabled(driver, win))
+        driver.click(win.rect.x + OK_BTN[0], win.rect.y + OK_BTN[1])
+        time.sleep(2.5)
+        gone2 = mix_window(driver, app, win, "add mix") is None
+        ents2 = entry_labels(driver, win)
+        new2 = [t for t, _r in ents2
+                if re.search(r"F\d+\s+40%\+F\d+\s+60%", t)]
+        rep.check("#78 双色登记关闭对话框", gone2)
+        rep.check("#78 混色列表新增双色 FN X%+FM Y%",
+                  bool(new2) and len(ents2) > len(ents),
+                  f"new={new2} entries={[t for t,_r in ents2]}")
+
+        # ---------- #78: three-colour registration ----------
+        driver.click(win.rect.x + ADD_BTN[0], win.rect.y + ADD_BTN[1])
+        time.sleep(1.5)
+        dlg = mix_window(driver, app, win, "add mix")
+        rep.check("#78 重开 Add Mix（三色登记）", dlg is not None)
+        if dlg is None:
+            return rep.save({"stage": "three-open"})
+        driver.click(win.rect.x + 566, win.rect.y + 255)
+        time.sleep(1.0)
+        driver.click(win.rect.x + 558, win.rect.y + 321)
+        time.sleep(1.2)
+        btn3 = row_button(driver, dlg)
+        rep.check("#78 三色：添加第三行按钮", btn3 is not None)
+        if btn3 is not None:
+            driver.click_control(btn3)
+            time.sleep(1.5)
+        rep.check("#78 三色：Filament Selection=3 行",
+                  row_count(driver, dlg) == 3,
+                  f"rows={row_count(driver, dlg)}")
+        # Row 3 defaults to Generic PETG; switch it to a compatible PLA.
+        driver.click(win.rect.x + 566, win.rect.y + 345)
+        time.sleep(1.0)
+        ws3 = dlg_words(driver, win, dlg)
+        opt3 = next((w for w in ws3 if "snapmaker pla" in w.text.lower()
+                     and w.rect.y > 360), None)
+        rep.check("#78 三色：第三行可选同类 PLA", opt3 is not None,
+                  opt3.rect.to_xywh() if opt3 else "no PLA option")
+        if opt3 is not None:
+            driver.click(win.rect.x + opt3.rect.center[0],
+                         win.rect.y + opt3.rect.center[1])
+            time.sleep(1.5)
+        legs3 = legends(driver, win, dlg)
+        vals3 = sorted(v for v, _r in legs3)
+        rep.log(f"[INFO] #78 three-colour legends={vals3} "
+                f"ok={ok_enabled(driver, win)}")
+        rep.check("#78 三色比例合计 100%",
+                  len(vals3) == 3 and sum(vals3) == 100,
+                  f"legends={vals3}")
+        rep.check("#78 三色 OK 可用", ok_enabled(driver, win))
+        driver.click(win.rect.x + OK_BTN[0], win.rect.y + OK_BTN[1])
+        time.sleep(2.5)
+        gone3 = mix_window(driver, app, win, "add mix") is None
+        ents3 = entry_labels(driver, win)
+        new3 = [t for t, _r in ents3
+                if re.search(r"F\d+\s+33%\+F\d+\s+33%\+", t)]
+        rep.check("#78 三色登记关闭对话框", gone3)
+        rep.check("#78 混色列表新增三色 FN X%+FM Y%+FK Z%",
+                  bool(new3) and len(ents3) > len(ents2),
+                  f"new={new3} entries={[t for t,_r in ents3]}")
+
         rep.check("app alive", app.alive())
 
         alive_before = app.alive()
