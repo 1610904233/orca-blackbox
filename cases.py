@@ -744,6 +744,18 @@ MACOS_BASELINE: dict[str, dict] = {
         "milestone": "m4", "tier": "A",
         "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
     },
+    "m8x_221_macos_pa_line": {
+        "file": "tests/engine/macos_pilot/m8x_221_pa_line.py",
+        "windows_case": "m8x_221",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_222_macos_pa_pattern": {
+        "file": "tests/engine/macos_pilot/m8x_222_pa_pattern.py",
+        "windows_case": "m8x_222",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
 }
 for _name, _meta in MACOS_BASELINE.items():
     _meta.setdefault("platforms", ("macos",))
