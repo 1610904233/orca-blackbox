@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
 import time
@@ -108,6 +109,58 @@ def ok_enabled(driver, win) -> bool:
     r, g, b, _a = frame.pixel(int(OK_BTN[0] * sx), int(OK_BTN[1] * sy))
     # enabled = teal fill (0,150,136); disabled = flat grey (223,223,223)
     return g > 100 and g > r + 20
+
+
+CYCLE_PREVIEW = Rect(450, 310, 145, 145)   # Preview card, window-relative
+
+
+def preview_mean(frame, rect: Rect):
+    x0, y0 = int(rect.x), int(rect.y)
+    x1, y1 = int(rect.right), int(rect.bottom)
+    n = rsum = gsum = bsum = 0
+    for y in range(y0, min(y1, frame.height), 2):
+        row = y * frame.width * 4
+        for x in range(x0, min(x1, frame.width), 2):
+            i = row + x * 4
+            b, g, r = frame.data[i], frame.data[i + 1], frame.data[i + 2]
+            rsum += r
+            gsum += g
+            bsum += b
+            n += 1
+    return (rsum / max(1, n), gsum / max(1, n), bsum / max(1, n))
+
+
+def cycle_ratios(driver, win, dlg):
+    vals = []
+    for w in dlg_words(driver, win, dlg):
+        m = re.search(r"(\d+)%", w.text)
+        if m and w.rect.y > 430:
+            vals.append(int(m.group(1)))
+    return vals
+
+
+def cycle_entries(driver, win):
+    return [(w.text.strip(), w.rect) for w in recognize_text(driver.capture(win))
+            if w.rect.x < 380 and 500 < w.rect.y < 760 and "%" in w.text]
+
+
+def add_cycle_and_ok(driver, app, win, pattern):
+    driver.click(win.rect.x + ADD_BTN[0], win.rect.y + ADD_BTN[1])
+    time.sleep(1.5)
+    dlg = mix_window(driver, app, win, "add mix")
+    if dlg is None:
+        return None, None, False
+    driver.click(win.rect.x + CYCLE_TAB[0], win.rect.y + CYCLE_TAB[1])
+    time.sleep(1.2)
+    before = driver.capture(win)
+    got = set_pattern(driver, dlg, pattern)
+    after = driver.capture(win)
+    vals = cycle_ratios(driver, win, dlg)
+    enabled = ok_enabled(driver, win)
+    if enabled:
+        driver.click(win.rect.x + OK_BTN[0], win.rect.y + OK_BTN[1])
+        time.sleep(2.5)
+    return dlg, (got, vals, enabled, before, after), enabled
 
 
 def paste(driver, text: str, field, *, select_all: bool = True) -> None:
@@ -244,6 +297,57 @@ def main() -> int:
 
         driver.click(win.rect.x + CANCEL_BTN[0], win.rect.y + CANCEL_BTN[1])
         time.sleep(1.5)
+        ents0 = cycle_entries(driver, win)
+        ents2 = ents0
+        rep.check("cancel closes Add Mix",
+                  mix_window(driver, app, win, "add mix") is None)
+
+        # ---------- #80: two-colour Cycle registration ----------
+        dlg, data, enabled = add_cycle_and_ok(driver, app, win, "23")
+        rep.check("#80 重开 Cycle（双色登记）",
+                  dlg is not None and data is not None)
+        if data is not None:
+            got, vals, enabled2, before, after = data
+            m0 = preview_mean(before, CYCLE_PREVIEW)
+            m1 = preview_mean(after, CYCLE_PREVIEW)
+            pdiff = sum(abs(a - b) for a, b in zip(m0, m1))
+            rep.log(f"[INFO] #80 23: stored={got!r} ratios={vals} "
+                    f"ok={enabled2} preview_diff={pdiff:.2f}")
+            rep.check("#80 合法输入 23 时预览实时渲染", pdiff > 5.0,
+                      f"preview_diff={pdiff:.2f}")
+            rep.check("#80 双色比例自动校准合计 100%",
+                      len(vals) == 2 and sum(vals) == 100,
+                      f"ratios={vals}")
+            rep.check("#80 双色 OK 可用", enabled2)
+            gone = mix_window(driver, app, win, "add mix") is None
+            ents2 = cycle_entries(driver, win)
+            new2 = [t for t, _r in ents2
+                    if re.search(r"F\d+\s+50%\+F\d+\s+50%", t)]
+            rep.check("#80 双色登记关闭对话框", gone)
+            rep.check("#80 混色列表新增双色方案",
+                      bool(new2) and len(ents2) > len(ents0),
+                      f"new={new2} entries={[t for t,_r in ents2]}")
+
+        # ---------- #80: three-colour Cycle registration ----------
+        dlg, data, enabled = add_cycle_and_ok(driver, app, win, "234")
+        rep.check("#80 重开 Cycle（三色登记）",
+                  dlg is not None and data is not None)
+        if data is not None:
+            got, vals, enabled3, before, after = data
+            rep.log(f"[INFO] #80 234: stored={got!r} ratios={vals} ok={enabled3}")
+            rep.check("#80 三色比例自动校准合计 100%",
+                      len(vals) == 3 and sum(vals) == 100,
+                      f"ratios={vals}")
+            rep.check("#80 三色 OK 可用", enabled3)
+            gone3 = mix_window(driver, app, win, "add mix") is None
+            ents3 = cycle_entries(driver, win)
+            new3 = [t for t, _r in ents3
+                    if re.search(r"F\d+\s+34%\+F\d+\s+33%\+", t)]
+            rep.check("#80 三色登记关闭对话框", gone3)
+            rep.check("#80 混色列表新增三色 FN X%+FM Y%+FK Z%",
+                      bool(new3) and len(ents3) > len(ents2),
+                      f"new={new3} entries={[t for t,_r in ents3]}")
+
         rep.check("app alive", app.alive())
 
         alive_before = app.alive()
