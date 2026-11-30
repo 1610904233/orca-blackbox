@@ -51,9 +51,112 @@ from mac_common import (  # noqa: E402
     wait_for_model,
 )
 import mac_gcode  # noqa: E402
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+import Quartz  # noqa: E402
+from harness.platform.base import Rect  # noqa: E402
+from m8a_fit_view import _fit  # noqa: E402
+from m8b_official_color import drag  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m4i"
 DEFAULT_MODEL = PILOTS / "fixtures" / "cube_4asa_mixing.3mf"
+
+
+def right_drag(x0, y0, x1, y1, steps=16):
+    src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+
+    def post(kind, x, y):
+        Quartz.CGEventPost(
+            Quartz.kCGHIDEventTap,
+            Quartz.CGEventCreateMouseEvent(
+                src, kind, Quartz.CGPointMake(x, y),
+                Quartz.kCGMouseButtonRight))
+
+    post(Quartz.kCGEventMouseMoved, x0, y0)
+    time.sleep(0.1)
+    post(Quartz.kCGEventRightMouseDown, x0, y0)
+    time.sleep(0.1)
+    for i in range(1, steps + 1):
+        post(Quartz.kCGEventRightMouseDragged,
+             x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
+        time.sleep(0.03)
+    post(Quartz.kCGEventRightMouseUp, x1, y1)
+    time.sleep(0.3)
+
+
+def cyan_blob(frame):
+    arr = np.frombuffer(frame.data, np.uint8).reshape(
+        frame.height, frame.width, 4)
+    b = arr[:, :, 0].astype(int)
+    g = arr[:, :, 1].astype(int)
+    r = arr[:, :, 2].astype(int)
+    mask = ((b > 180) & (g > 120) & (g < 230) & (r < 80)).astype(np.uint8)
+    view = np.zeros_like(mask)
+    view[120:640, 460:880] = mask[120:640, 460:880]
+    n, _lab, stats, cents = cv2.connectedComponentsWithStats(view, 8)
+    best = None
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < 150:
+            continue
+        cx, cy = float(cents[i][0]), float(cents[i][1])
+        if best is None or cx > best[0]:
+            best = (cx, cy, area)
+    return best
+
+
+def frame_diff(a, b, rect: Rect, threshold: int = 30) -> float:
+    n = changed = 0
+    for y in range(int(rect.y), int(rect.bottom), 2):
+        for x in range(int(rect.x), int(rect.right), 2):
+            if y >= a.height or x >= a.width or y >= b.height or x >= b.width:
+                continue
+            i = (y * a.width + x) * 4
+            d = max(abs(a.data[i + c] - b.data[i + c]) for c in range(3))
+            n += 1
+            if d > threshold:
+                changed += 1
+    return changed / max(1, n)
+
+
+def paint_mixed_strokes(driver, win):
+    """Fit, pan the cube left of the palette, erase, paint chips 5-8.
+
+    The Cube project's paint palette opens at x~785; the model at the plate
+    centre would be covered.  A right-drag pans the camera left first.  Then
+    the default Circle brush is used (no tool icon click, which would select
+    Height Range) and the mixed chips 5-8 are stroked across the front face.
+    """
+    _fit(driver, win)
+    time.sleep(1.2)
+    right_drag(win.rect.x + 700, win.rect.y + 400,
+               win.rect.x + 500, win.rect.y + 400)
+    time.sleep(0.8)
+    blob = cyan_blob(driver.capture(win))
+    if blob is None:
+        return None
+    pt = (int(blob[0]), int(blob[1]))
+    driver.click(win.rect.x + pt[0], win.rect.y + pt[1])
+    time.sleep(0.8)
+    driver.click(win.rect.x + 996, win.rect.y + 90)
+    time.sleep(2.0)
+    driver.click(win.rect.x + 875, win.rect.y + 492)   # Erase all painting
+    time.sleep(1.2)
+    before = driver.capture(win)
+    for chip_x, dy in ((1016, -12), (1067, -4), (1118, 4), (1169, 12)):
+        driver.click(win.rect.x + chip_x, win.rect.y + 145)
+        time.sleep(0.5)
+        y = pt[1] + dy
+        drag(win.rect.x + pt[0] - 10, win.rect.y + y,
+             win.rect.x + pt[0] + 10, win.rect.y + y, steps=12)
+        time.sleep(0.4)
+    after = driver.capture(win)
+    after.save_png(OUT / "painted.png")
+    changed = frame_diff(before, after,
+                         Rect(pt[0] - 30, pt[1] - 30, 60, 60))
+    driver.click(win.rect.x + 996, win.rect.y + 90)
+    time.sleep(1.0)
+    return pt, changed
 
 
 def labels(driver, win):
@@ -134,6 +237,14 @@ def main() -> int:
         rep.check("#89 含渐变方案（F3->F2）",
                   any("F3->F2" in t for t in texts), f"entries={texts}")
         driver.capture(win).save_png(OUT / "entries.png")
+
+        painted = paint_mixed_strokes(driver, win)
+        rep.log(f"[INFO] paint strokes={painted}")
+        rep.check("#89 测试执行混色涂色（chips 5-8 拖拽）",
+                  painted is not None and painted[1] > 0.05,
+                  f"changed={painted[1]:.4f}" if painted else "no model")
+        if painted is None:
+            return rep.save({"stage": "paint"})
 
         if not slice_and_export(driver, win, rep, gcode,
                                 [OUT / "work", OUT, ARTIFACTS / "pilot",
