@@ -131,8 +131,8 @@ def main() -> int:
         rep.log(f"[INFO] Color Mixing entries={texts}")
         rep.check("#89 侧栏展示 4 个混色方案",
                   len(ents) >= 4, f"entries={texts}")
-        rep.check("#89 含渐变方案 F2->F3",
-                  any("->" in t for t in texts), f"entries={texts}")
+        rep.check("#89 含渐变方案（F3->F2）",
+                  any("F3->F2" in t for t in texts), f"entries={texts}")
         driver.capture(win).save_png(OUT / "entries.png")
 
         if not slice_and_export(driver, win, rep, gcode,
