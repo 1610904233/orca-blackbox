@@ -18,10 +18,21 @@
 # The test verifies:
 #   - the project really has 4 ASA + 4 mixed definitions and paint_color data;
 #   - the sidebar Color Mixing list shows the four scheme entries;
+#   - the test itself erases the paint and strokes chips 5-8 on the model:
+#     each stroke colour matches the selected mixed filament under the
+#     measured face shading, and the viewport background is unchanged (so the
+#     colour deltas are paint, not a camera rotation);
 #   - slicing succeeds and the gcode header carries all four
 #     mixed_filament_definitions (incl. the gradient cm3 80/20) and wipe_tower;
 #   - the sliced toolpath has tool changes (physical ASA rows are the four
 #     nozzles; the mixed schemes are ratios of those ASA filaments).
+#
+# Painting uses the user-verified wide layout (1560x918): click the model to
+# select it, then the 3D-toolbar Color Painting icon (1240,90).  Without the
+# model selection the icon does not open the palette.  The palette sits at
+# x>=1145 and no longer covers the model; Circle is the first tool icon.  The
+# window is restored to 1200x800 before slicing because slice_and_export maps
+# its button by the window scale.
 #
 # Artifacts: artifacts/mac/pilot/m4i/{report.log,result.json,work/*.gcode,
 #            *.png}.
@@ -45,118 +56,184 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
         sys.path.insert(0, path)
 
 from harness.platform.factory import get_driver  # noqa: E402
+from harness.platform.macos import _ax_set  # noqa: E402
 from harness.platform.macos_ocr import recognize_text  # noqa: E402
 from mac_common import (  # noqa: E402
     ARTIFACTS, Reporter, close_app, launch_and_focus, slice_and_export,
     wait_for_model,
 )
 import mac_gcode  # noqa: E402
-import cv2  # noqa: E402
 import numpy as np  # noqa: E402
+import ApplicationServices as AS  # noqa: E402
 import Quartz  # noqa: E402
-from harness.platform.base import Rect  # noqa: E402
 from m8a_fit_view import _fit  # noqa: E402
 from m8b_official_color import drag  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m4i"
 DEFAULT_MODEL = PILOTS / "fixtures" / "cube_4asa_mixing.3mf"
 
-
-def right_drag(x0, y0, x1, y1, steps=16):
-    src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
-
-    def post(kind, x, y):
-        Quartz.CGEventPost(
-            Quartz.kCGHIDEventTap,
-            Quartz.CGEventCreateMouseEvent(
-                src, kind, Quartz.CGPointMake(x, y),
-                Quartz.kCGMouseButtonRight))
-
-    post(Quartz.kCGEventMouseMoved, x0, y0)
-    time.sleep(0.1)
-    post(Quartz.kCGEventRightMouseDown, x0, y0)
-    time.sleep(0.1)
-    for i in range(1, steps + 1):
-        post(Quartz.kCGEventRightMouseDragged,
-             x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
-        time.sleep(0.03)
-    post(Quartz.kCGEventRightMouseUp, x1, y1)
-    time.sleep(0.3)
+WIDE = (1560, 918)
+NORMAL = (1200, 800)
+PAINT_ICON = (1240, 90)        # 3D toolbar, wide layout
+ERASE_ALL = (1251, 505)        # palette button
+CIRCLE = (1177, 267)           # first tool icon; default is already Circle
+CHIP_X = {1: 1168, 2: 1223, 3: 1274, 4: 1324,
+          5: 1377, 6: 1429, 7: 1480, 8: 1532}
+CHIP_Y = 155
+STROKE_CHIPS = (5, 6, 7, 8)
+STROKE_Y_FRACS = (0.40, 0.57, 0.74, 0.91)  # of the model bbox height
+VIEWPORT = (880, 350, 1120, 600)           # model search box (window coords)
 
 
-def cyan_blob(frame):
-    arr = np.frombuffer(frame.data, np.uint8).reshape(
+def resize_window(driver, app, win, width: int, height: int):
+    """Set the main window to width x height at (0,30) and re-find it."""
+    size = AS.AXValueCreate(AS.kAXValueCGSizeType,
+                            Quartz.CGSizeMake(width, height))
+    pos = AS.AXValueCreate(AS.kAXValueCGPointType,
+                           Quartz.CGPointMake(0, 30))
+    _ax_set(win.handle, AS.kAXSizeAttribute, size)
+    _ax_set(win.handle, AS.kAXPositionAttribute, pos)
+    time.sleep(1.5)
+    fresh = driver.find_main_window(app.pid, timeout_s=5)
+    driver.window_rect(fresh)
+    return fresh
+
+
+def _bgra(frame):
+    return np.frombuffer(frame.data, np.uint8).reshape(
         frame.height, frame.width, 4)
-    b = arr[:, :, 0].astype(int)
-    g = arr[:, :, 1].astype(int)
-    r = arr[:, :, 2].astype(int)
-    mask = ((b > 180) & (g > 120) & (g < 230) & (r < 80)).astype(np.uint8)
-    view = np.zeros_like(mask)
-    view[120:640, 460:880] = mask[120:640, 460:880]
-    n, _lab, stats, cents = cv2.connectedComponentsWithStats(view, 8)
-    best = None
-    for i in range(1, n):
-        area = int(stats[i, cv2.CC_STAT_AREA])
-        if area < 150:
-            continue
-        cx, cy = float(cents[i][0]), float(cents[i][1])
-        if best is None or cx > best[0]:
-            best = (cx, cy, area)
-    return best
 
 
-def frame_diff(a, b, rect: Rect, threshold: int = 30) -> float:
-    n = changed = 0
-    for y in range(int(rect.y), int(rect.bottom), 2):
-        for x in range(int(rect.x), int(rect.right), 2):
-            if y >= a.height or x >= a.width or y >= b.height or x >= b.width:
+def _view(frame):
+    return _bgra(frame)[:, :, :3].astype(int)
+
+
+def _patch(arr, x, y, half=3):
+    return tuple(int(v) for v in np.median(
+        arr[y - half:y + half + 1, x - half:x + half + 1].reshape(-1, 3),
+        axis=0))
+
+
+def _dist(a, b):
+    return max(abs(int(a[i]) - int(b[i])) for i in range(3))
+
+
+def model_bbox(arr):
+    """Bounding box of the saturated model pixels inside the viewport."""
+    x0, y0, x1, y1 = VIEWPORT
+    sub = arr[y0:y1, x0:x1]
+    mx = sub.max(axis=2)
+    mn = sub.min(axis=2)
+    mask = (mx - mn > 40) & (mx > 90)
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 200:
+        return None
+    return (int(xs.min()) + x0, int(ys.min()) + y0,
+            int(xs.max()) + x0, int(ys.max()) + y0)
+
+
+def chip_color(arr, x, y):
+    """Median BGR of the saturated disc inside one palette chip."""
+    pts = []
+    for dy in range(-5, 6):
+        for dx in range(-5, 6):
+            if dx * dx + dy * dy > 25:
                 continue
-            i = (y * a.width + x) * 4
-            d = max(abs(a.data[i + c] - b.data[i + c]) for c in range(3))
-            n += 1
-            if d > threshold:
-                changed += 1
-    return changed / max(1, n)
+            v = arr[y + dy, x + dx]
+            if int(max(v)) - int(min(v)) > 25:
+                pts.append(v)
+    if not pts:
+        return None
+    return tuple(int(v) for v in np.median(np.array(pts), axis=0))
 
 
 def paint_mixed_strokes(driver, win):
-    """Fit, pan the cube left of the palette, erase, paint chips 5-8.
+    """Select the model, open Color Painting, erase, stroke chips 5-8.
 
-    The Cube project's paint palette opens at x~785; the model at the plate
-    centre would be covered.  A right-drag pans the camera left first.  Then
-    the default Circle brush is used (no tool icon click, which would select
-    Height Range) and the mixed chips 5-8 are stroked across the front face.
+    Returns a dict with the measured stroke colours and palette state.  The
+    wide layout keeps the palette (x>=1145) right of the model, so no camera
+    pan is needed and the viewport background must stay unchanged.
     """
-    _fit(driver, win)
-    time.sleep(1.2)
-    right_drag(win.rect.x + 700, win.rect.y + 400,
-               win.rect.x + 500, win.rect.y + 400)
-    time.sleep(0.8)
-    blob = cyan_blob(driver.capture(win))
-    if blob is None:
-        return None
-    pt = (int(blob[0]), int(blob[1]))
+    res = {"bbox": None, "palette_open": False, "rows": {},
+           "deltas": {}, "nearest": {}, "expected_dist": {},
+           "bg_deltas": [], "chip_colors": {}}
+    frame = driver.capture(win)
+    bbox = model_bbox(_view(frame))
+    res["bbox"] = bbox
+    if bbox is None:
+        return res
+    x0, y0, x1, y1 = bbox
+    height = max(1, y1 - y0)
+    cx = (x0 + x1) // 2
+    pt = (cx, int(round(y0 + 0.25 * height)))  # top face: selects the object
+
     driver.click(win.rect.x + pt[0], win.rect.y + pt[1])
-    time.sleep(0.8)
-    driver.click(win.rect.x + 996, win.rect.y + 90)
+    time.sleep(1.0)
+    driver.click(win.rect.x + PAINT_ICON[0], win.rect.y + PAINT_ICON[1])
     time.sleep(2.0)
-    driver.click(win.rect.x + 875, win.rect.y + 492)   # Erase all painting
+    start = driver.capture(win)
+    start.save_png(OUT / "palette.png")
+    text = " ".join(w.text.lower() for w in recognize_text(start))
+    res["palette_open"] = ("selected filament" in text
+                           and "erase all painting" in text)
+    arr_start = _view(start)
+
+    driver.click(win.rect.x + ERASE_ALL[0], win.rect.y + ERASE_ALL[1])
     time.sleep(1.2)
+    driver.click(win.rect.x + CIRCLE[0], win.rect.y + CIRCLE[1])
+    time.sleep(0.7)
     before = driver.capture(win)
-    for chip_x, dy in ((1016, -12), (1067, -4), (1118, 4), (1169, 12)):
-        driver.click(win.rect.x + chip_x, win.rect.y + 145)
+    before.save_png(OUT / "erased.png")
+    arr_before = _view(before)
+
+    rows = [int(round(y0 + frac * height)) for frac in STROKE_Y_FRACS]
+    for chip, row in zip(STROKE_CHIPS, rows):
+        driver.click(win.rect.x + CHIP_X[chip], win.rect.y + CHIP_Y)
         time.sleep(0.5)
-        y = pt[1] + dy
-        drag(win.rect.x + pt[0] - 10, win.rect.y + y,
-             win.rect.x + pt[0] + 10, win.rect.y + y, steps=12)
+        drag(win.rect.x + x0 + 8, win.rect.y + row,
+             win.rect.x + x1 - 8, win.rect.y + row, steps=16)
         time.sleep(0.4)
     after = driver.capture(win)
     after.save_png(OUT / "painted.png")
-    changed = frame_diff(before, after,
-                         Rect(pt[0] - 30, pt[1] - 30, 60, 60))
-    driver.click(win.rect.x + 996, win.rect.y + 90)
+    arr_after = _view(after)
+
+    # Chip 1 is selected in `start`, chip 8 in `after`; sample each chip in a
+    # frame where it is not selected so its interior colour is unshaded.
+    for chip, x in CHIP_X.items():
+        c = chip_color(arr_after if chip == 1 else arr_start, x, CHIP_Y)
+        if c is None:
+            c = chip_color(arr_start if chip == 1 else arr_after, x, CHIP_Y)
+        res["chip_colors"][chip] = c
+
+    for (bx, by) in ((600, 200), (800, 700)):
+        res["bg_deltas"].append(_dist(_patch(arr_before, bx, by),
+                                      _patch(arr_after, bx, by)))
+
+    c1 = res["chip_colors"].get(1)
+    for chip, row in zip(STROKE_CHIPS, rows):
+        b = _patch(arr_before, cx, row)
+        a = _patch(arr_after, cx, row)
+        res["rows"][chip] = (row, b, a)
+        res["deltas"][chip] = _dist(b, a)
+        if c1 is None:
+            continue
+        # Lighting factor from the unpainted base (filament 1) on this face.
+        ratios = [b[i] / c1[i] for i in range(3) if c1[i] > 30]
+        if not ratios:
+            continue
+        scale = sum(ratios) / len(ratios)
+        dists = {}
+        for idx, c in res["chip_colors"].items():
+            if c is None:
+                continue
+            dists[idx] = max(abs(a[j] - c[j] * scale) for j in range(3))
+        if dists:
+            res["nearest"][chip] = min(dists, key=dists.get)
+            res["expected_dist"][chip] = dists.get(chip)
+
+    driver.click(win.rect.x + PAINT_ICON[0], win.rect.y + PAINT_ICON[1])
     time.sleep(1.0)
-    return pt, changed
+    return res
 
 
 def labels(driver, win):
@@ -229,6 +306,12 @@ def main() -> int:
         if not ok:
             return rep.save({"stage": "load"})
 
+        width, height = WIDE
+        win = resize_window(driver, app, win, width, height)
+        _fit(driver, win)
+        time.sleep(1.5)
+        rep.log(f"[INFO] wide window rect={win.rect.to_xywh()}")
+
         ents = labels(driver, win)
         texts = [t for t, _r in ents]
         rep.log(f"[INFO] Color Mixing entries={texts}")
@@ -239,12 +322,36 @@ def main() -> int:
         driver.capture(win).save_png(OUT / "entries.png")
 
         painted = paint_mixed_strokes(driver, win)
-        rep.log(f"[INFO] paint strokes={painted}")
-        rep.check("#89 测试执行混色涂色（chips 5-8 拖拽）",
-                  painted is not None and painted[1] > 0.05,
-                  f"changed={painted[1]:.4f}" if painted else "no model")
-        if painted is None:
+        rep.log(f"[INFO] paint bbox={painted['bbox']} rows={painted['rows']}")
+        rep.log(f"[INFO] paint deltas={painted['deltas']} "
+                f"nearest={painted['nearest']} "
+                f"expected_dist={painted['expected_dist']} "
+                f"bg={painted['bg_deltas']}")
+        rep.check("#89 先选模型再开 Color Painting（调色板打开）",
+                  painted["palette_open"], f"palette={painted['palette_open']}")
+        rep.check("#89 测试自行擦除并用 chips 5-8 涂色（4 条笔迹变色）",
+                  painted["bbox"] is not None
+                  and all(painted["deltas"].get(chip, 0) >= 25
+                          for chip in STROKE_CHIPS),
+                  f"deltas={painted['deltas']}")
+        rep.check("#89 每条笔迹颜色对应所选的混色耗材",
+                  all(painted["nearest"].get(chip) == chip
+                      and painted["expected_dist"].get(chip, 999) <= 40
+                      for chip in STROKE_CHIPS),
+                  f"nearest={painted['nearest']} "
+                  f"dist={painted['expected_dist']}")
+        rep.check("#89 涂色期间视图未被旋转（背景不变）",
+                  bool(painted["bg_deltas"])
+                  and all(d <= 6 for d in painted["bg_deltas"]),
+                  f"bg_deltas={painted['bg_deltas']}")
+        if painted["bbox"] is None:
             return rep.save({"stage": "paint"})
+
+        # slice_and_export maps the button by window scale; restore the
+        # normal layout after painting so its click lands on Slice plate.
+        width, height = NORMAL
+        win = resize_window(driver, app, win, width, height)
+        time.sleep(1.0)
 
         if not slice_and_export(driver, win, rep, gcode,
                                 [OUT / "work", OUT, ARTIFACTS / "pilot",
