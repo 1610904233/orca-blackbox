@@ -26,6 +26,7 @@ __all__ = [
     "click_ok",
     "wait_model",
     "object_info_text",
+    "window_text",
     "slice_plate",
     "wait_gcode",
     "export_gcode",
@@ -175,6 +176,11 @@ def wait_model(driver, win, before_vp: float, *, timeout_s: float = 60.0,
 def object_info_text(driver, win) -> str:
     return joined_text(recognize_text(
         driver.capture_screen().crop(win.rect)))
+
+
+def window_text(driver, win) -> str:
+    """OCR the window capture itself (excludes overlapping screen windows)."""
+    return joined_text(recognize_text(driver.capture(win)))
 
 
 def slice_plate(driver, win) -> None:

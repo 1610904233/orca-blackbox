@@ -76,6 +76,19 @@ def dialog_state(dlg):
     }
 
 
+def select_method(driver, dlg, xs, want):
+    """Double-click candidate radio xs until dialog_state matches want."""
+    for x in xs:
+        for _ in range(2):
+            driver.click(dlg.rect.x + x, dlg.rect.y + 150)
+            time.sleep(0.3)
+        time.sleep(1.0)
+        st = dialog_state(dlg)
+        if want(st):
+            return x
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=None)
@@ -128,10 +141,15 @@ def main() -> int:
                   tower["checkboxes"] and tower["checkboxes"][0][0] == "0"
                   and not tower["checkboxes"][0][1], str(tower["checkboxes"]))
 
-        driver.click(dlg.rect.x + PATTERN_XY[0], dlg.rect.y + PATTERN_XY[1])
-        time.sleep(1.5)
+        picked = select_method(
+            driver, dlg, (205, 198, 212, 192),
+            lambda st: ([v for v, _e in st["fields"][:3]]
+                        == ["0", "0.08", "0.005"]
+                        and bool(st["checkboxes"])
+                        and st["checkboxes"][0][0] == "1"
+                        and not st["checkboxes"][0][1]))
         pattern = dialog_state(dlg)
-        rep.log(f"[INFO] pattern state={pattern}")
+        rep.log(f"[INFO] pattern state={pattern} picked_x={picked}")
         vals = [v for v, _e in pattern["fields"][:3]]
         rep.check("PA Pattern 默认 0 / 0.08 / 0.005",
                   vals == ["0", "0.08", "0.005"], f"values={vals}")
@@ -153,7 +171,7 @@ def main() -> int:
         rep.check("确定后对话框关闭", gone)
         ok, frame, vp1 = mc.wait_model(driver, win, vp0, timeout_s=90.0)
         frame.save_png(OUT / "after_ok.png")
-        text1 = mc.object_info_text(driver, win)
+        text1 = mc.window_text(driver, win)
         rep.log(f"[INFO] after OK vp={vp0:.4f}->{vp1:.4f} "
                 f"tail={text1[-220:]!r}")
         rep.check("点击确定后生成 V 形校准模型（对象信息面板）",
@@ -163,7 +181,7 @@ def main() -> int:
                   "object name" in text1.lower(), text1[-120:])
 
         # Selectability: switch the Process panel to Objects and click the row.
-        ws = recognize_text(driver.capture_screen().crop(win.rect))
+        ws = recognize_text(driver.capture(win))
         objects_tab = next((w for w in ws
                             if w.text.strip().lower() == "objects"
                             and w.rect.x < 430), None)
@@ -171,7 +189,7 @@ def main() -> int:
             driver.click(win.rect.x + objects_tab.rect.center[0],
                          win.rect.y + objects_tab.rect.center[1])
             time.sleep(1.2)
-        ws = recognize_text(driver.capture_screen().crop(win.rect))
+        ws = recognize_text(driver.capture(win))
         row = next((w for w in ws if "pa_pattern" in w.text.lower()
                     and w.rect.x < 430 and w.rect.y > 400), None)
         rep.log(f"[INFO] object row={row.text if row else None} "
@@ -180,7 +198,7 @@ def main() -> int:
             driver.click(win.rect.x + row.rect.center[0],
                          win.rect.y + row.rect.center[1])
             time.sleep(1.2)
-        text2 = mc.object_info_text(driver, win)
+        text2 = mc.window_text(driver, win)
         rep.check("V 形模型可在 Objects 列表中选中",
                   row is not None and "pa_pattern" in text2.lower(),
                   f"row={row is not None} "
@@ -192,14 +210,23 @@ def main() -> int:
         sliced = False
         text3 = ""
         while time.monotonic() < deadline:
-            text3 = mc.object_info_text(driver, win)
+            text3 = mc.window_text(driver, win)
             low = text3.lower()
-            if ("total estimation" in low or "model printing time" in low
+            if ("slice complete" in low or "total estimation" in low
+                    or "model printing time" in low
                     or "beyond plate boundaries" in low):
                 sliced = True
                 break
             time.sleep(2.0)
         driver.capture(win).save_png(OUT / "after_slice.png")
+        # Hold the Preview page so the 5 fps recorder flushes it, then
+        # finalize the recording while the app still shows the result.
+        time.sleep(25.0)
+        try:
+            from harness import macos_video
+            macos_video.stop("slice-hold")
+        except Exception:
+            pass
         warning = "beyond plate boundaries" in text3.lower()
         rep.log(f"[INFO] slice done={sliced} out_of_bed_warning={warning} "
                 f"tail={text3[-200:]!r}")
