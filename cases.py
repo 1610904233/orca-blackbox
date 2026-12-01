@@ -756,6 +756,18 @@ MACOS_BASELINE: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
     },
+    # macOS-only partial main-flow chains: the local head of Feishu #157 /
+    # #159; login/upload/print/device steps stay manual.
+    "m7t157_macos_local": {
+        "file": "tests/engine/macos_pilot/m7t157_local.py",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7t159_macos_local": {
+        "file": "tests/engine/macos_pilot/m7t159_local.py",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
 }
 for _name, _meta in MACOS_BASELINE.items():
     _meta.setdefault("platforms", ("macos",))
