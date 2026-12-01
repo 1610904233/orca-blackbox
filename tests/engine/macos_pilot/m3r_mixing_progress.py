@@ -233,10 +233,22 @@ def main() -> int:
                 break
             time.sleep(0.5)
         after = driver.capture(win)
-        after.save_png(OUT / "matched.png")
         after_sat = preview_sat(after)
         after_confirm = teal_fraction(after, CONFIRM)
         after_rematch = teal_fraction(after, REMATCH)
+        # The Color Mapping rows can paint a beat before the Matched preview
+        # colour and the button states settle; poll briefly for the active
+        # state instead of sampling the first frame.
+        settle = time.monotonic() + 10.0
+        while (time.monotonic() < settle
+               and not (after_sat > 0.08 and after_confirm > 0.5
+                        and after_rematch > 0.5)):
+            time.sleep(0.5)
+            after = driver.capture(win)
+            after_sat = preview_sat(after)
+            after_confirm = teal_fraction(after, CONFIRM)
+            after_rematch = teal_fraction(after, REMATCH)
+        after.save_png(OUT / "matched.png")
         rep.log(f"[INFO] matched sat={after_sat:.3f} "
                 f"confirm_teal={after_confirm:.3f} "
                 f"rematch_teal={after_rematch:.3f}")

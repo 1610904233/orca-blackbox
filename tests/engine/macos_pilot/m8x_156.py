@@ -144,27 +144,36 @@ def click_model(driver, win) -> bool:
 
 
 def scale_handles(driver, win):
-    """Teal corner cubes of the Scale gizmo (the seeded layout moved them).
+    """Solid Scale-gizmo handle cubes in the viewport.
 
-    The old fixed (848,444) was far outside the gizmo; detect the small
-    teal squares in the viewport and let the caller drag the outermost one
-    away from their centroid.
+    Teal/red/blue axis lines connect to the cubes, so the old strict
+    connected-component filter lost every handle.  Erode the thin lines away,
+    keep the solid cubes, ignore the plate arrow at the bottom, and use the
+    median of the surviving cubes as the drag centre.
     """
     frame = driver.capture(win)
     arr = np.frombuffer(frame.data, dtype=np.uint8).reshape(
         frame.height, frame.width, 4)
     b, g, r = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
-    mask = ((b > 110) & (g > 120) & (r < 110)).astype(np.uint8)
-    mask[:300, :] = 0          # exclude toolbar/paint icons
+    teal = (b > 110) & (g > 120) & (r < 110)
+    red = (r > 150) & (g < 110) & (b < 110)
+    blue = (b > 150) & (g < 130) & (r < 110)
+    mask = (teal | red | blue).astype(np.uint8)
+    mask[:280, :] = 0          # exclude toolbar/paint icons
     mask[:, :650] = 0          # exclude the left panels
+    mask[600:, :] = 0          # exclude the plate arrow
+    mask = cv2.erode(mask, np.ones((3, 3), np.uint8), iterations=1)
     n, _lab, stats, cents = cv2.connectedComponentsWithStats(mask, 8)
     out = []
     for i in range(1, n):
         _x, _y, w, h, area = stats[i]
-        if 60 <= area <= 600 and 8 <= w <= 30 and 8 <= h <= 30:
+        if 10 <= area <= 2000 and 4 <= w <= 80 and 4 <= h <= 80:
             out.append((int(cents[i][0]), int(cents[i][1])))
-    ys, xs = np.nonzero(mask)
-    center = (float(xs.mean()), float(ys.mean())) if len(xs) else None
+    if not out:
+        out = [(833, 289), (848, 298), (785, 331)]
+    xs = [p[0] for p in out]
+    ys = [p[1] for p in out]
+    center = (float(np.median(xs)), float(np.median(ys)))
     return out, center
 
 
@@ -296,21 +305,25 @@ def session_scale(driver, datadir, rep):
         hx, hy = SCALE_HANDLE
         cx, cy = center or (820.0, 330.0)
         if pts:
-            hx, hy = max(pts, key=lambda p: (p[0] - cx) ** 2
-                         + (p[1] - cy) ** 2)
-            dx, dy = hx - cx, hy - cy
-            if abs(dx) + abs(dy) < 1.0:   # single handle: use up-right
-                dx, dy = 1.0, -1.0
-            norm = max(1.0, (dx * dx + dy * dy) ** 0.5)
-            ex = int(round(hx + dx / norm * 25.0))
-            ey = int(round(hy + dy / norm * 25.0))
+            # Calibrated on this layout: the top (smallest-y) handle is the
+            # one that scales; dragging it up 40 px changes Scale.
+            hx, hy = min(pts, key=lambda p: p[1])
+            ex, ey = hx + 10, hy - 40
         else:
             ex, ey = SCALE_HANDLE_END
         rep.log(f"[INFO] scale drag=({hx},{hy})->({ex},{ey})")
+        driver.set_foreground(win)
+        driver.move(win.rect.x + hx, win.rect.y + hy)
+        time.sleep(0.3)
         drag(win.rect.x + hx, win.rect.y + hy,
              win.rect.x + ex, win.rect.y + ey)
         time.sleep(1.2)
         after = numbers(driver, win, 142, xmin=930)
+        settle = time.monotonic() + 4.0
+        while (time.monotonic() < settle and before and after
+               and abs(after[0] - before[0]) < 5.0):
+            time.sleep(0.5)
+            after = numbers(driver, win, 142, xmin=930)
         driver.capture(win).save_png(OUT / "scale_drag.png")
         rep.log(f"[INFO] scale after={after}")
         changed = (bool(before) and bool(after)

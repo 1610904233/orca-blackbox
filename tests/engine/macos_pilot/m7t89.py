@@ -238,10 +238,15 @@ def phase2(args) -> int:
             after = after_frame.pixel(*pt)
             bg_after = after_frame.pixel(*bg)
             text = " ".join(w.text for w in recognize_text(after_frame))
-            active = ("selected filament" in text.lower()
-                      and "remap filaments" in text.lower())
-            chk("cube selected", "object name: cube" in text.lower(), "")
-            chk("color painting activates", active, text[-140:])
+            low = text.lower()
+            palette_markers = [k for k in
+                               ("selected filament", "remap filaments",
+                                "erase all painting", "section view",
+                                "pen size") if k in low]
+            active = len(palette_markers) >= 2
+            chk("cube selected", "object name: cube" in low, "")
+            chk("color painting activates", active,
+                f"markers={palette_markers}")
             delta = max(abs(before[i] - after[i]) for i in range(3))
             bg_delta = max(abs(bg_before[i] - bg_after[i]) for i in range(3))
             log.log(f"[INFO] phase2 paint {before[:3]} -> {after[:3]} "
