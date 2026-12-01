@@ -18,6 +18,17 @@ Rules:
 - summary: NOT stored — extracted live from the script's line-2 header
   comment ("# <stem>.py — ..."), so the script stays the single home for
   it (sync enforced by tools/check_registry.py).
+- platforms: tuple of platforms the case can run on.  Default ("windows",)
+  keeps every existing case Windows-only; a future macOS-migrated case
+  opts in with platforms=("windows", "macos").  ``enabled`` stays the
+  authoritative on/off switch — platform filtering never changes it.
+- MACOS_SMOKE: macOS-only smoke suite (m0/m1/m2), registered separately
+  from CASES so the Windows 126/74 registry and Feishu mapping stay
+  untouched.  Run it with tools/run_macos_smoke.sh.
+- MACOS_BASELINE: macOS ports of enabled Windows baseline cases.  Kept
+  separate from CASES so the Windows suite never tries to run them; each
+  entry names its Windows source in ``windows_case``.  Run it with
+  tools/run_macos_baseline.sh.
 """
 
 from __future__ import annotations
@@ -26,6 +37,13 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# Platform registry: canonical names are "windows" / "macos".
+DEFAULT_PLATFORMS: tuple[str, ...] = ("windows",)
+_PLATFORM_ALIASES = {
+    "windows": "windows", "win": "windows", "win32": "windows",
+    "macos": "macos", "darwin": "macos", "mac": "macos",
+}
 
 
 def _r(milestone: str, tier: str, **extra) -> dict:
@@ -261,11 +279,545 @@ for _k, _v in CASES.items():
         _g = _group_of(_k)
         _v["file"] = f"tests/{_g}/{_k}.py" if _g else f"tests/{_k}.py"
     _v["group"] = _group_of(_k) or "engine"
+    # Every existing case is Windows-only unless it explicitly opts in.
+    _v.setdefault("platforms", DEFAULT_PLATFORMS)
+
+
+# macOS-only smoke suite.  Deliberately separate from CASES: the Windows
+# registry (126 entries / 74 enabled), Feishu mapping and soft-off logic must
+# not change just because the macOS chains exist.
+MACOS_SMOKE: dict[str, dict] = {
+    "m0_macos_boot_check": {
+        "file": "tests/engine/m0_macos_boot_check.py",
+        "milestone": "m0", "tier": "A",
+        "suite": "macos_smoke", "platforms": ("macos",), "enabled": True,
+    },
+    "m1_macos_tab_switch": {
+        "file": "tests/engine/m1_macos_tab_switch.py",
+        "milestone": "m1", "tier": "A",
+        "suite": "macos_smoke", "platforms": ("macos",), "enabled": True,
+    },
+    "m2_macos_slice_chain": {
+        "file": "tests/engine/m2_macos_slice_chain.py",
+        "milestone": "m2", "tier": "A",
+        "suite": "macos_smoke", "platforms": ("macos",), "enabled": True,
+    },
+}
+for _name, _meta in MACOS_SMOKE.items():
+    _meta.setdefault("platforms", ("macos",))
+    _meta.setdefault("group", "engine")
+
+
+# macOS ports of ENABLED Windows baseline cases (the 74).  These are the
+# first entries; m8a/m4 ports will follow.  They stay out of CASES so the
+# Windows pytest/runner never collects them.
+MACOS_BASELINE: dict[str, dict] = {
+    "m2_macos_slice_chain": {
+        "file": "tests/engine/macos_pilot/m2_slice_chain.py",
+        "windows_case": "m2_slice_chain",
+        "milestone": "m2", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7a_macos_boot_shutdown": {
+        "file": "tests/engine/macos_pilot/m7a_boot_shutdown.py",
+        "windows_case": "m7a_boot_shutdown",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3j_macos_mixing_entry": {
+        "file": "tests/engine/macos_pilot/m3j_mixing_entry.py",
+        "windows_case": "m3j_mixing_entry",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m4a_macos_mixing_gates": {
+        "file": "tests/engine/macos_pilot/m4a_mixing_gates.py",
+        "windows_case": "m4a_mixing_gates",
+        "milestone": "m4", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8a_macos_fit_view": {
+        "file": "tests/engine/macos_pilot/m8a_fit_view.py",
+        "windows_case": "m8a_fit_view",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7b_macos_new_project": {
+        "file": "tests/engine/macos_pilot/m7b_new_project.py",
+        "windows_case": "m7b_new_project",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7h_macos_context_delete": {
+        "file": "tests/engine/macos_pilot/m7h_context_delete.py",
+        "windows_case": "m7h_context_delete",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7t73_macos_new_create_delete": {
+        "file": "tests/engine/macos_pilot/m7t73_new_create_delete.py",
+        "windows_case": "m7t73",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7t75_macos_layout_arrange_delete": {
+        "file": "tests/engine/macos_pilot/m7t75.py",
+        "windows_case": "m7t75",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7t74_macos_transform_chain": {
+        "file": "tests/engine/macos_pilot/m7t74.py",
+        "windows_case": "m7t74",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7t89_macos_create_paint_slice": {
+        "file": "tests/engine/macos_pilot/m7t89.py",
+        "windows_case": "m7t89",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_199_macos_new_project_confirm": {
+        "file": "tests/engine/macos_pilot/m8x_199_new_project_confirm.py",
+        "windows_case": "m8x_199",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_206_macos_calibration_menu": {
+        "file": "tests/engine/macos_pilot/m8x_206_calibration_menu.py",
+        "windows_case": "m8x_206",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_202_macos_save_as": {
+        "file": "tests/engine/macos_pilot/m8x_202_save_as.py",
+        "windows_case": "m8x_202",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7c_macos_import_stl": {
+        "file": "tests/engine/macos_pilot/m7c_import_stl.py",
+        "windows_case": "m7c_import_stl",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_200_macos_open_project": {
+        "file": "tests/engine/macos_pilot/m8x_200_open_project.py",
+        "windows_case": "m8x_200",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_204_macos_export_stl": {
+        "file": "tests/engine/macos_pilot/m8x_204_export_stl.py",
+        "windows_case": "m8x_204",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_207_macos_pa_invalid": {
+        "file": "tests/engine/macos_pilot/m8x_207_pa_invalid.py",
+        "windows_case": "m8x_207",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_201_macos_save_project": {
+        "file": "tests/engine/macos_pilot/m8x_201_save_project.py",
+        "windows_case": "m8x_201",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_218_macos_temp_defaults": {
+        "file": "tests/engine/macos_pilot/m8x_218_temp_defaults.py",
+        "windows_case": "m8x_218",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_203_macos_import_stl": {
+        "file": "tests/engine/macos_pilot/m8x_203_import_stl.py",
+        "windows_case": "m8x_203",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_185_macos_toolbar_add": {
+        "file": "tests/engine/macos_pilot/m8x_185_toolbar_add.py",
+        "windows_case": "m8x_185",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_186_macos_add_plate": {
+        "file": "tests/engine/macos_pilot/m8x_186_add_plate.py",
+        "windows_case": "m8x_186",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_188_macos_arrange_all": {
+        "file": "tests/engine/macos_pilot/m8x_188_arrange_all.py",
+        "windows_case": "m8x_188",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_189_macos_arrange_plate": {
+        "file": "tests/engine/macos_pilot/m8x_189_arrange_plate.py",
+        "windows_case": "m8x_189",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_198_macos_plate_name": {
+        "file": "tests/engine/macos_pilot/m8x_198_plate_name.py",
+        "windows_case": "m8x_198",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_211_macos_pa_tower": {
+        "file": "tests/engine/macos_pilot/m8x_211_pa_tower.py",
+        "windows_case": "m8x_211",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_212_macos_retraction": {
+        "file": "tests/engine/macos_pilot/m8x_212_retraction.py",
+        "windows_case": "m8x_212",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_213_macos_max_flow": {
+        "file": "tests/engine/macos_pilot/m8x_213_max_flow.py",
+        "windows_case": "m8x_213",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_214_macos_input_shaping": {
+        "file": "tests/engine/macos_pilot/m8x_214_input_shaping.py",
+        "windows_case": "m8x_214",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_208_macos_temp_tower": {
+        "file": "tests/engine/macos_pilot/m8x_208_temp_tower.py",
+        "windows_case": "m8x_208",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_209_macos_flow_pass1": {
+        "file": "tests/engine/macos_pilot/m8x_209_flow_pass1.py",
+        "windows_case": "m8x_209",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_210_macos_flow_pass2": {
+        "file": "tests/engine/macos_pilot/m8x_210_flow_pass2.py",
+        "windows_case": "m8x_210",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_217_macos_yolo": {
+        "file": "tests/engine/macos_pilot/m8x_217_yolo.py",
+        "windows_case": "m8x_217",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_195_macos_auto_orient": {
+        "file": "tests/engine/macos_pilot/m8x_195_auto_orient.py",
+        "windows_case": "m8x_195",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_187_macos_auto_orient_all": {
+        "file": "tests/engine/macos_pilot/m8x_187_auto_orient_all.py",
+        "windows_case": "m8x_187",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8z_macos_assembly_import": {
+        "file": "tests/engine/macos_pilot/m8z_assembly_import.py",
+        "windows_case": "m8z_assembly_import",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_194_macos_remove_plate": {
+        "file": "tests/engine/macos_pilot/m8x_194_remove_plate.py",
+        "windows_case": "m8x_194",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_193_macos_two_region_paint": {
+        "file": "tests/engine/macos_pilot/m8x_193.py",
+        "windows_case": "m8x_193",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_192_macos_uniform_scale": {
+        "file": "tests/engine/macos_pilot/m8x_192.py",
+        "windows_case": "m8x_192",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_190_macos_move_xyz": {
+        "file": "tests/engine/macos_pilot/m8x_190.py",
+        "windows_case": "m8x_190",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_191_macos_rotate_xyz": {
+        "file": "tests/engine/macos_pilot/m8x_191.py",
+        "windows_case": "m8x_191",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_152_macos_transform_merge": {
+        "file": "tests/engine/macos_pilot/m8x_152.py",
+        "windows_case": "m8x_152",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_156_macos_drag_transforms": {
+        "file": "tests/engine/macos_pilot/m8x_156.py",
+        "windows_case": "m8x_156",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_197_macos_lock_plate": {
+        "file": "tests/engine/macos_pilot/m8x_197_lock_plate.py",
+        "windows_case": "m8x_197",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_196_macos_plate_arrange": {
+        "file": "tests/engine/macos_pilot/m8x_196_plate_arrange.py",
+        "windows_case": "m8x_196",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_158_macos_layout_multi": {
+        "file": "tests/engine/macos_pilot/m8x_158_layout_multi.py",
+        "windows_case": "m8x_158",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8d_macos_purifier_gcode": {
+        "file": "tests/engine/macos_pilot/m8d_purifier_gcode.py",
+        "windows_case": "m8d_purifier_gcode",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8c_macos_temp_mix_gate": {
+        "file": "tests/engine/macos_pilot/m8c_temp_mix_gate.py",
+        "windows_case": "m8c_temp_mix_gate",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_153_macos_layout_print": {
+        "file": "tests/engine/macos_pilot/m8x_153_layout_print.py",
+        "windows_case": "m8x_153",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8b_macos_official_color": {
+        "file": "tests/engine/macos_pilot/m8b_official_color.py",
+        "windows_case": "m8b_official_color",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8g_macos_flow_single": {
+        "file": "tests/engine/macos_pilot/m8g_flow_single.py",
+        "windows_case": "m8g_flow_single",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8f_macos_nozzle_flow": {
+        "file": "tests/engine/macos_pilot/m8f_nozzle_flow.py",
+        "windows_case": "m8f_nozzle_flow",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3e_macos_preset_switch": {
+        "file": "tests/engine/macos_pilot/m3e_preset_switch.py",
+        "windows_case": "m3e_preset_switch",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8e_macos_purifier_weakcool": {
+        "file": "tests/engine/macos_pilot/m8e_purifier_weakcool.py",
+        "windows_case": "m8e_purifier_weakcool",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_123_macos_softening_temp": {
+        "file": "tests/engine/macos_pilot/m8x_123_softening_temp.py",
+        "windows_case": "m8x_123_softening_temp",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_137_macos_flow_param_tabs": {
+        "file": "tests/engine/macos_pilot/m8x_137_flow_param_tabs.py",
+        "windows_case": "m8x_137_flow_param_tabs",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_125_macos_aux_mix_pref": {
+        "file": "tests/engine/macos_pilot/m8x_125_aux_mix_pref.py",
+        "windows_case": "m8x_125_aux_mix_pref",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3k_macos_mixing_match": {
+        "file": "tests/engine/macos_pilot/m3k_mixing_match.py",
+        "windows_case": "m3k_mixing_match",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3l_macos_mixing_delta": {
+        "file": "tests/engine/macos_pilot/m3l_mixing_delta.py",
+        "windows_case": "m3l_mixing_delta",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3m_macos_mixing_filaments": {
+        "file": "tests/engine/macos_pilot/m3m_mixing_filaments.py",
+        "windows_case": "m3m_mixing_filaments",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3s_macos_mixing_hover": {
+        "file": "tests/engine/macos_pilot/m3s_mixing_hover.py",
+        "windows_case": "m3s_mixing_hover",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3r_macos_mixing_progress": {
+        "file": "tests/engine/macos_pilot/m3r_mixing_progress.py",
+        "windows_case": "m3r_mixing_progress",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m4b_macos_batch_manual": {
+        "file": "tests/engine/macos_pilot/m4b_batch_manual.py",
+        "windows_case": "m4b_batch_manual",
+        "milestone": "m4", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m4d_macos_mixing_filops": {
+        "file": "tests/engine/macos_pilot/m4d_mixing_filops.py",
+        "windows_case": "m4d_mixing_filops",
+        "milestone": "m4", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3t_macos_mixing_add_ratio": {
+        "file": "tests/engine/macos_pilot/m3t_mixing_add_ratio.py",
+        "windows_case": "m3t_mixing_add_ratio",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3u_macos_mixing_ratio_flow": {
+        "file": "tests/engine/macos_pilot/m3u_mixing_ratio_flow.py",
+        "windows_case": "m3u_mixing_ratio_flow",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3v_macos_mixing_cycle_input": {
+        "file": "tests/engine/macos_pilot/m3v_mixing_cycle_input.py",
+        "windows_case": "m3v_mixing_cycle_input",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3x_macos_mixing_match": {
+        "file": "tests/engine/macos_pilot/m3x_mixing_match.py",
+        "windows_case": "m3x_mixing_match",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m3y_macos_mixing_gradient": {
+        "file": "tests/engine/macos_pilot/m3y_mixing_gradient.py",
+        "windows_case": "m3y_mixing_gradient",
+        "milestone": "m3", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m4i_macos_mixing_slice": {
+        "file": "tests/engine/macos_pilot/m4i_mixing_slice.py",
+        "windows_case": "m4i_mixing_slice",
+        "milestone": "m4", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m4e_macos_mixing_paint": {
+        "file": "tests/engine/macos_pilot/m4e_mixing_paint.py",
+        "windows_case": "m4e_mixing_paint",
+        "milestone": "m4", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_221_macos_pa_line": {
+        "file": "tests/engine/macos_pilot/m8x_221_pa_line.py",
+        "windows_case": "m8x_221",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m8x_222_macos_pa_pattern": {
+        "file": "tests/engine/macos_pilot/m8x_222_pa_pattern.py",
+        "windows_case": "m8x_222",
+        "milestone": "m8", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    # macOS-only partial main-flow chains: the local head of Feishu #157 /
+    # #159; login/upload/print/device steps stay manual.
+    "m7t157_macos_local": {
+        "file": "tests/engine/macos_pilot/m7t157_local.py",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+    "m7t159_macos_local": {
+        "file": "tests/engine/macos_pilot/m7t159_local.py",
+        "milestone": "m7", "tier": "A",
+        "suite": "macos_baseline", "platforms": ("macos",), "enabled": True,
+    },
+}
+for _name, _meta in MACOS_BASELINE.items():
+    _meta.setdefault("platforms", ("macos",))
+    _meta.setdefault("group", "engine")
+
+
+def _case_meta(name: str) -> dict:
+    """Metadata for a Windows CASES entry or a macOS registry entry."""
+    return (CASES.get(name) or MACOS_SMOKE.get(name)
+            or MACOS_BASELINE.get(name) or {})
+
+
+def normalize_platform(name: str | None) -> str:
+    """Canonical platform name ('windows' / 'macos' / unchanged)."""
+    if not name:
+        return ""
+    low = str(name).lower()
+    return _PLATFORM_ALIASES.get(low, low)
+
+
+def case_platforms(name: str) -> tuple[str, ...]:
+    """Platforms a registered case declares (default: Windows-only)."""
+    return tuple(_case_meta(name).get("platforms", DEFAULT_PLATFORMS))
+
+
+def supports_platform(name: str, platform: str | None) -> bool:
+    """Whether `name` declares support for `platform` (aliases accepted)."""
+    plat = normalize_platform(platform)
+    if not plat:
+        return True
+    return plat in {normalize_platform(p) for p in case_platforms(name)}
+
+
+def enabled_cases_for(platform: str, suite: str | None = None) -> list[str]:
+    """Enabled case names that declare support for `platform`.
+
+    This is an additive filter: ``enabled_cases`` keeps its historical
+    behaviour (no platform filtering) so existing Windows entry points are
+    untouched.  ``suite="baseline"`` intersects the baseline set.
+    """
+    if suite == "baseline":
+        names = baseline_cases()
+    else:
+        names = enabled_cases(suite)
+    return [n for n in names if supports_platform(n, platform)]
 
 
 def group_label(name: str) -> str:
     """用例所属分组的飞书二级分类中文名（无映射的为 engine 的说明文案）。"""
-    g = CASES.get(name, {}).get("group", "engine")
+    g = _case_meta(name).get("group", "engine")
     return GROUP_LABELS.get(g, g)
 
 
@@ -297,7 +849,7 @@ def feishu_refs(name: str) -> list[str] | None:
 def summary(name: str) -> str:
     """Live-extract the case's summary from its line-2 header comment
     ("# <stem>.py — ..."); empty string when the script has none."""
-    meta = CASES.get(name)
+    meta = _case_meta(name)
     if not meta:
         return ""
     try:
@@ -332,7 +884,24 @@ def baseline_cases() -> list[str]:
 
 
 def case_path(name: str) -> Path | None:
-    v = CASES.get(name)
+    v = _case_meta(name)
+    return HERE / v["file"] if v else None
+
+
+def macos_smoke_cases(enabled_only: bool = True) -> list[str]:
+    """macOS-only smoke case names (registered in MACOS_SMOKE)."""
+    return [k for k, v in MACOS_SMOKE.items()
+            if not enabled_only or v.get("enabled", True)]
+
+
+def macos_baseline_cases(enabled_only: bool = True) -> list[str]:
+    """macOS ports of enabled Windows baseline cases (MACOS_BASELINE)."""
+    return [k for k, v in MACOS_BASELINE.items()
+            if not enabled_only or v.get("enabled", True)]
+
+
+def macos_case_path(name: str) -> Path | None:
+    v = MACOS_SMOKE.get(name) or MACOS_BASELINE.get(name)
     return HERE / v["file"] if v else None
 
 

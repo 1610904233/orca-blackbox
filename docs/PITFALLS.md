@@ -864,3 +864,427 @@ feed 请求日志 + 真实弹窗 WM_CLOSE 实测），逐条收敛 §19 的残�
   - 未勾选（PA Tower）：teal=0、dark=0。
 - 判据：`checked = teal>=50 or dark>=5`；`enabled` 另读 IsWindowEnabled。
   probe_242_pa222b 三态实测 + 用户中文界面截图确认。
+
+## 22. 1117 补充：macOS 移植（AX/面板/Vision/3mf 构造）
+
+> 证据：`harness/platform/macos.py`、`tests/engine/macos_pilot/*`、
+> `diag/macos_probe_*.py`；最近全量 `artifacts/mac/baseline_run23.log`
+> （MACOS_BASELINE 32/32 GREEN，HEAD 5804f87）。
+
+### 22.1 AX 遍历被代理地址复用截断（最隐蔽）
+
+- **现象**：`_walk` 遍历 NSOpenPanel 只拿到 14/144 个元素，侧边栏 home 行
+  偶尔“不存在”；同一棵树先 `list()` 再 `for` 结果不同。
+- **根因**：AXUIElement 代理在两次 yield 之间被释放，`objc.pyobjc_id`
+  地址被复用，`seen` 误判重复而跳过真实子节点。
+- **修法**：遍历期间持有所有元素引用（`keep` 列表），`_walk` /
+  `_walk_static` 均已修。排查 AX“缺控件”先怀疑这条。
+
+### 22.2 对话框里有“影子”控件：取第一个匹配
+
+- **现象**：完整遍历后 `AXPress(Save)` 返回 `-25205`（action unsupported）
+  或返回 0 但面板不关；同一视觉按钮存在多个 AX 代理。
+- **修法**：`_dialog_widgets` **保留第一个**匹配，不要取最后一个；
+  第一个才是真实可操作控件。AX 错误码要用原始返回值判断，不要只看 bool。
+
+### 22.3 Save As 面板不是 key window
+
+- **现象**：`AXFocused=False`；真实鼠标/键盘事件到不了面板（点 Cancel
+  也不关），但 `AXSetValue` 改字段可见、`AXPress Save` 可提交。
+- **修法**：Save Project as 走 `AXSetValue + AXPress`；**不要**真实点击
+  或键盘。保存目录跟随当前项目/模型目录；`window_mainframe` 已在 seed
+  里固定为 `360; 80; 1200; 800; 0`。
+- **导出面板相反**：忽略 AXPress，必须真实点 Save；默认目录是全局
+  上次目录、还会自动补 `.stl`。m8x_204 采用“接受默认位置 + 按 mtime 取
+  最新 .stl 再归位”，不再深目录导航。
+
+### 22.4 NSOpenPanel：停 Recents、文件行无 AX
+
+- 面板打开停在 Recents，`AXBrowser` 每列只有空 `AXScrollArea`；文件行只能
+  靠 OCR + 真实点击。
+- **导航**：AXOpen/点击侧边栏 home → OCR 面板 → 逐级单击目录（取最右列
+  的匹配词）。**滚动只用滚轮**（x≈面板 0.85、y≈0.55）；AX
+  `AXScrollDownByPage` 会把列滚回去、抵消滚轮。
+- **底部行陷阱**：行靠近面板底部（y>bottom-100）时词中心落在 Cancel 的
+  hover padding 上，点击会关闭面板 → 改点该行**右侧**（panel.right-40）。
+- 文件名 OCR 常把结尾 `l` 读成 `I`；按 stem/字母数字归一化匹配。
+
+### 22.5 启动/加载弹窗
+
+- `Customized Preset`（启动与打开项目都会出现）不关则菜单全 disabled、
+  标题为空；已加入 `_BLOCKER_TITLES`。
+- 旧配置项目会弹 `Snapmaker Orca information`（“newer version … values
+  have been replaced”）；OK 是自绘按钮，AX 无标题 → 已加 OCR `OK`
+  兜底并加入 blocker 列表。
+
+### 22.6 Vision OCR 会挂死（VNCRImageReaderDetector）
+
+- **现象**：m4a 整例卡 18+ 分钟；`sample` 栈停在
+  `com.apple.VN.detectorSyncTasksQueue.VNCRImageReaderDetector`。
+- **修法**：`macos_ocr.recognize_text` 用 daemon 线程 + 30s 超时
+  （`ORCA_BB_OCR_TIMEOUT` 可调），超时抛 `OcrError`；runner 再加单例
+  600s watchdog、超时清 app、失败重试 1 次。
+
+### 22.7 切片/G-code oracle
+
+- Slice 按钮在 `(1000,45)`；完成后窗口 OCR 出现
+  `stop printing object …` / `WIPE_START`，`File > Export G-code…` 变为
+  可用。导出走普通 Save 面板（AXPress 可提交），默认名来自项目。
+- 校准对话框字段都是 AXTextField：温度 230/190/5（step disabled）、
+  回抽 0/2/0.1、最大流量 5/20/0.5、输入整形 15/110/15/110/0.150；OK 用
+  OCR 点击。小模型 vp 增量要按模型调（回抽塔 +0.0049，用 0.003 门）。
+- 温度塔 gcode 的 M104/M109 S 值可验证 9 档 230→190 顺序。
+
+### 22.8 自绘 gizmo / 字段
+
+- Move/Rotate/Scale 面板**没有 AX 字段**；点数值后 Cmd+A/键入常导致面板
+  关闭，190/191/192 暂缓。
+- 可用的真实输入配方（Plate Settings 已验证）：点标题栏激活 → 点字段
+  两次 → Cmd+A → Backspace → 剪贴板 Cmd+V → AXPress 第一个 AXButton(OK)。
+
+### 22.9 用 3mf 构造前置（绕开 gizmo）
+
+- 直接改写 `3D/3dmodel.model` 里 `<item transform>` 的旋转部分即可构造
+  倾斜模型；应用加载时会自动落床（tz 变化），所以**基线必须在加载后
+  另存 P0** 再比较。
+- auto orient oracle：某旋转行 ≈ (0,0,±1)、tz=半高、x/y 不变、行范数≈1；
+  Prusa 旁观 item 按 3 位小数比较（浮点序列化末位会变）。
+
+### 22.10 仍未打通（后续会话直接从证据继续）
+
+- 盘侧导轨 Remove/Lock：已打通（见 22.12）；底部盘条 OCR 仍读不到
+  “Plate N”。Customize(1070,300) 可用，#198 已绿。
+- m8z Assembly View：默认 1200 宽窗口把它裁到窗口外；1512 宽后已打通
+  （见 22.11）。
+- m8x_221/222：PA Line 生成后切片报
+  `Error: A G-code path goes beyond plate boundaries`，Export 保持禁用。
+- **m8e/#129 弱冷分支（已定案，按当前值移植）**：2.4.2 安装包模板的
+  `{else}` 弱冷分支是 `MODE=1 DESIRE_TEMP=45 ALARM_TEMP=51
+  FAN_SPEED=0.6 DELAY_OFF=0`（强冷 `==2` → `MODE=1 DESIRE_TEMP=42
+  ALARM_TEMP=48`；保温 `==0` → `MODE=3 DESIRE_TEMP=45 DELAY_OFF=600`）。
+  用户用本机 Orca 2.4.2 跑 #114 生成的 gcode 与我们的输出**逐字节一致**；
+  Windows 侧 2.4.2（MD5 D472049F…）核对结论同样是这三行——因此不是
+  Windows/macOS 差异，而是仓库旧注释/旧基线文档与 vendored
+  `resources/` 旧模板（20260128 单分支版）滞后。m8e 已按当前值注册
+  （证据 `artifacts/mac/pilot/m8e/{work/m8e_weak.gcode,
+  user_case114_weak.gcode}`）。同理 m8x_123 的强冷 `ALARM_TEMP` 在
+  2.4.2 上应为 48（仓库里的 45 是旧值）；m8f 的双档数组比较也需按
+  2.4.2 实际输出重新定口径。
+
+### 22.11 装配视图与单字符对象行（m8z）
+
+- **工具栏右端会被裁掉**：1200pt 宽时 Assembly View 图标在窗口外，菜单/
+  导轨里也没有入口，容易误判成“当前 build 没有该功能”。用
+  `ORCA_BB_WINDOW_FRAME="180; 40; 1512; 982; 0"`（seeded
+  `window_mainframe`）重开即可，图标在窗口相对 (1470,70)；点击后视口
+  diff≈0.35，并出现 Section View / Explosion Ratio / Selection Mode。
+- **单字符对象行 OCR 不可见**：夹具盘 1 的对象名就是 `"1"`，Vision 不把
+  树行识别成词（截图里肉眼可见）。可靠做法：OCR 到 `Plate 1` 行后，按树
+  行高 23px 点第一个子行 `(25, plate1.y+23)`；右侧信息面板出现
+  `Object name: 1` 与 `Size: …` 即为真实选中证据。
+- **应用内 Error toast 不是弹窗**：加载该夹具会浮出
+  `Error: Relative extruder addressing…` 红色通知，它画在主窗口内，
+  Windows 的 `#32770` 与 macOS 的窗口枚举都不会算成对话框。macOS 侧
+  “无错误弹窗”判据 = 主窗口无 `AXSheets` 且无其它 layer-0 屏幕窗口。
+
+### 22.12 盘侧导轨按钮与 Save 面板跨用例记忆（m8x_194/197）
+
+- **导轨标定**：1200x800、双盘布局下，当前盘右上角的斜排图标列是
+  (920,251) Remove current plate / (933,261) Auto orient / (952,271)
+  Arrange / (972,281) Lock / (992,291) Customize / (1012,302) Move to
+  front。tooltip 渲染在**光标右侧**（裁剪右侧 260x80 可读），点击前必须
+  用 tooltip 验证；找不到时 ±40/±30 网格兜底，绝不盲点。Add plate 的
+  tooltip 则在下方（`tooltip_below`）。
+- **Lock 语义**：锁定后同一图标 tooltip 变 `Unlock current plate`，导轨
+  Arrange 被拒并在右下角 toast 出现
+  `This plate is locked. Cannot auto-arrange on this plate.`；解锁后
+  Arrange 让两个重叠立方体分开（保存 3mf 对比 build-item 平移）。与
+  Windows 断言同口径（锁定拒绝整理 / 解锁恢复整理）。
+- **Save Project as 面板记住全局最近目录**（NSSavePanel recent places，
+  跨 datadir 共享）：m8x_197 的保存实际落到 m8x_194/work，驱动按目标
+  路径找不到文件（日志 `not found after save`，第二次出现 Replace 提示）。
+  `mac_common.recover_saved_file` 在 `artifacts/mac/pilot` 下按文件名前缀
+  + 新 mtime 找到文件并移回目标路径。m8x_204 的 STL 导出也有同样现象
+  （`accept_anywhere` 已处理）。
+- **toast OCR 带脏字符**（`… printina. Jump to [Cubel!`）：用关键字子串
+  判定，别要求全文精确。
+
+### 22.13 多模型导入 + 切片导出（m8x_158）
+
+- **空盘判定必须看视口**：整窗 `colored_fraction` 会被侧栏彩色耗材块拉到
+  1.78%（>1.5% 门限）；空盘判据用 m7h 的视口区域
+  `(430,100)-(1080,700)` + spread>24，实测 0.11%。
+- **导入的落点**：空工程连续导入 Prusa.stl / cube20.stl / prism12.stl，
+  三者 xy 平移完全相同（135.5,136.0），应用弹 "… is too close to others"
+  警告 —— 天然构成“待整理”布局，不需要 Windows 那种拖拽构造。
+  按 A 整理后三者各移动 ≥9mm、两两 AABB 间距恰好 2.0mm、均在 U1 打印区。
+- **切片 + 导出 G-code**：Slice 按钮 (1200 宽时 1000,45)；轮询
+  File > `Export G-code...` 从 disabled 变 enabled 即切片完成（≈20-40s）；
+  导出面板会开在**模型所在目录**，且 **AXPress Save 不落盘** —— 必须
+  `save_file_dialog(accept_anywhere=True, search_roots=[work, pilot, ...])`
+  走真实点击 + 新文件发现。Prusa+3 对象导出 ≈1.06MB，`; filament used [g]`
+  可读（[1]）。
+- `mac_gcode.py` 是 `tests/m8_common.py` 里 `used_filaments` /
+  `purifier_params` 的 macOS 副本（后者模块级 import win32，macOS 不能
+  直接复用）；正则需与 Windows 版保持同步。
+
+### 22.14 耗材预设下拉与 Change Filament（macOS 可用）
+
+- **侧栏预设下拉是自绘两级菜单**（无 AXMenuItem），用 OCR + 真实点击：
+  1200x800 下槽 1 组合框在 `(58,414)`、槽 2 在 `(242,414)`；点开后出现
+  厂商菜单（窗口相对 ≈(236,442)，含 `Generic` / `FDplast` / `Snapmaker`），
+  点 `Generic` 后子菜单在 ≈x=516 列出 `ABS`/`ASA`/`PC`/`PLA` 等；点击后
+  槽位行文本立即变为 `~ Generic ABS`（实测 `(244,414)`）。
+- **对象换耗材槽**：画布右键模型 → 上下文菜单是真实 AXMenuItem 列表，
+  `Change Filament` 的 AXPress 会展开子菜单（同为 AXMenuItem，如
+  `Snapmaker PLA Silk`），点击即可把对象指到该槽。MIXED 夹具的模型点
+  在 1200x800 下约 `(814,396)`（Delete All + Add Cube 后仍在盘心附近）。
+- 这两条通道足够覆盖 m8c/m8d 的“换耗材预设/换槽”步骤，无需 Windows 的
+  消息级菜单技巧。
+- **Snapmaker 子菜单要滚动**：切成 Generic ABS 后再开 Snapmaker 厂商子菜单，
+  `PLA Silk` 不在首屏（列表按类型排序、窗口只显示 ~8 行）；在子菜单窗口
+  中心滚轮向下，实测 **7 步**（每步 -3 notch）后出现于窗口相对 (518,654)。
+  厂商/类型菜单都是自绘、无 AX 项，OCR 定位后真实点击。
+- **切片后 app 自动切到 Preview**；盘侧/门禁操作前先点回 Prepare。
+  切片完成后的 Slice 按钮是“done 态”（teal≈0），只有盘面发生变化才会
+  重新渲染为可点的 teal 药丸（实测 0.68）。因此 **不能只靠 teal 判定门禁**：
+  m8c 的硬判据 = 混用横幅 OCR + 点击 Slice 后按钮区域像素 diff≈0（被拦）；
+  解除混用后同一区域 diff=0.71（切片启动）。
+
+### 22.15 双模型重合、原生取色器与文件名陷阱（m8x_153）
+
+- **导入文件名别带小写 x**：open panel 的 OCR 会把 `m8x_153_...` 读成
+  `m8×_153_...`（×），`_pick_file_word` 的 alnum 归一化后与 stem 不匹配 →
+  明明行就在屏幕上却报 "not visible"。案例把导入文件改名为
+  `prusa153.stl` / `cube153.stl` 后一次通过。另外导入面板的列视图偶尔会
+  点错文件夹，用例已加 3 次重试 + 关闭残留面板。
+- **导入会自动避让**：CLI 载入的 Prusa 在 (100,100)，再导入的 cube20 落在
+  (135.5,136)，两者不重合、无碰撞提示。Windows 用 Move X=Y=0 构造重合；
+  macOS gizmo 不可靠 → 直接改 3mf：把 cube 的 build-item transform 的
+  tx/ty 写成 Prusa 的 (100,100) 后重载，载入即出现 "too close to others"，
+  3mf 世界中心距 0.00mm；按 A 后两对象分开到 21.85mm。
+- **原生 Colors 面板换色**：点耗材色块打开 title='Colors' 的 layer-8 面板。
+  顶部 5 个 44x33 AXButton 中第 2 个是滑杆模式；模式下拉的当前值可能是
+  `Grayscale Slider`，点开后选 `RGB Sliders`（AXMenuItem 有 rect；菜单
+  枚举会混入主菜单项，必须过滤 rect 非空）。RGB 模式下有 Red/Green/Blue
+  三个 AXSlider + 数值框 + 十六进制框。**AXSetValue 能改值但不触发面板
+  action**；用真实点击滑杆轨道两端即可（Red/Green 左端、Blue 右端），实测
+  取到 `#0303FC`，侧栏色块变为 (3,3,252)，gcode 的
+  `; filament_colour` 与十六进制框逐位一致。
+
+### 22.16 官方色卡弹窗与自绘预设菜单滚动（m8b）
+
+- **官方色卡弹窗**：点 Snapmaker 预设槽（如槽 2 PLA Silk）的色块，打开
+  无标题 layer-8 窗口，约 (788,484,380,376)。内容靠 OCR：卡片名 + `sku N`
+  在顶部，`Official Filaments` 是列表标记，卡片是 5x3 自绘网格（对话框
+  相对中心 x=29/77/125/173/221，行 y=166/194/222），底部 `Cancel`/`OK`
+  在对话框相对 (120,348)/(259,348)。背景画布点击**不会**关闭弹窗（模态）。
+- **#46/#47 口径**：选卡后 SKU 变化 → OK 关闭且侧栏色块像素变化；重开
+  SKU 保持。再选另一张卡 → Cancel 关闭，色块不变，重开仍保持 OK 所选。
+  非官方预设（Generic PETG）点色块回退到原生 `Colors` 面板（#44 反向对照）。
+- **自绘预设子菜单滚轮会被吞**：打开 Snapmaker 厂商子菜单后，wheel 事件
+  只滚动一格，随后全部丢失（type-ahead 也无效）。可靠做法是 **CGEvent
+  拖拽子菜单右侧滚动条**：鼠标 press 于 (right-5, y+30)，拖到
+  (right-5, bottom-20)，release；一次即可让 `PLA Rainbow` 出现在
+  (520,618)。这是解决 m8f/m8g 预设选择的关键通道。
+- **槽位行文本会截断**：选中后行只显示 `~ Snapmaker PLA Ra...`，不能用
+  `rainbow in row` 判定；最终以 gcode 的 `filament_settings_id` 列表含
+  `Snapmaker PLA Rainbow` 为准。
+- **Delete All 后右键点会漂**：m8d 在 (814,396) 能命中 cube，m8b 同一状态
+  却要 (790,430)。右键找 Change Filament 时用 7 个点的小网格
+  (814,396/430/460、850/790,430、814,380、780,400) 逐点试。
+- **Rainbow 切片会用满 5 个槽**（渐变/混色），不要断言 `used==[2]`；
+  断言 `2 in used` + `filament_settings_id` 含 Rainbow。实测 #56 渲染
+  主色 hue=15°、声明色 `#EB6232`（15°）、140px 裁剪内饱和占比 0.272。
+
+### 22.17 高流量预设与 Nozzle Flow（m8f/m8g）
+
+- **工艺用户预设顺序**（空工程 + cube，1200x800）：进程下拉的 User presets
+  三行在 y=616/640/668，依次是 **HF-TEST / STD-TEST / FLOW-TEST**。
+- **耗材用户预设**：槽 1 下拉 → **悬停** `Custom`（点击不会展开）→ 右侧
+  变体行 y=474/500/526，依次是 **FLOW-TEST / HF-TEST / STD-TEST**。行文本
+  被截断成 `Snapmaker PLA SnapSpe...`，无法按名字识别；判定必须靠
+  **保存工程后读 `print_settings_id` / `filament_settings_id`**（UI 的
+  combo 文本同样截断，gcode 里的同名配置块也可读）。
+- **Nozzle Flow 下拉**：`Standard` 在 (310,324)、`High Flow` 在 (312,349)
+  （窗口相对，点击前 combo 在 (308,288)）。
+- 切到 **High Flow** 后切片会弹 `Custom Filament Grouping` 模态窗口
+  （772x362）：OCR 可见 `Standard Nozzle` / `High Flow Nozzle` 与
+  `Confirm`。默认 PLA 芯片在 Standard 列；**用 CGEvent 拖拽把 PLA 拉到
+  High Flow 列**（窗口相对 246→642，y 不变）再点 Confirm（窗口相对
+  (890,535)），否则高流量喷嘴不生效。
+- **#136（m8g）可绿**：FLOW-TEST 两档值相同，两个独立会话各自切片，
+  compare_gcode 报告 **mode=1、numeric=0** → PASS。
+- **#135（m8f）在 macOS 上不可按原口径变绿**：STD-TEST+Standard 与
+  HF-TEST+High Flow 的 gcode 配置数组保留了**两档值的固定顺序**
+  （如 inner_wall_speed A=550,600、B=300,550），官方脚本按位置比较 →
+  `mode=2、numeric=39`。实际生效档的值是同一个 550，但对比工具不按
+  “当前档”取值。这是构建/模板差异，已记录；m8f 保留为 m8g 的共享
+  helper 模块，不注册进 MACOS_BASELINE。
+- **普通预设切换（m3e）**：MIXED（0.8 喷嘴）的 process combo 在
+  (42,646)，平铺菜单的系统行 0.24/0.32/0.40 在 y=704/730/756；点 0.24
+  后重新切片，gcode `; layer_height` 0.4→0.24、`print_settings_id`
+  同步为 0.24mm。切片后 app 在 Preview，切换前先点回 Prepare。
+
+### 22.18 耗材 Material settings 编辑器（m8x_123 预研）
+
+- **入口**：耗材行右侧小按钮（槽 1 行 y=418 时点 `(196,418)`）弹出 Edit /
+  Delete / Merge with；点 `Edit`（窗口相对 `(198,446)`）打开
+  `Material settings` 窗口（约 `(585,122,750,600)`，layer 0）。
+- **字段是 AXTextField**：PETG (834,269)、Diameter 1.75 (818,297)、
+  Softening temperature 70 **(833,325)**、Idle 0 (833,353)、
+  Recommended nozzle 220/270 (933/1177,389) 等（均为屏幕坐标）。
+- **提交值的关键是 `AXConfirm`**：该 AXTextField 的 actions 是
+  `('AXShowMenu', 'AXConfirm')`。只做 `AXSetValue` 再关窗会丢弃修改
+  （切片后 vitr 仍是 70）；`AXSetValue` 之后对同一元素执行
+  `AXConfirm`（`harness.platform.macos._ax_perform(field.handle,
+  "AXConfirm")`）才会触发 wx 的 change 事件，再点红点关闭即把覆盖值带进
+  工程。真实键入/Cmd+V 在本机不可靠（合成键盘事件可能被吞），不要依赖。
+- **m8x_123 已打通**：栏 1 软化温度 45 → `vitr=45,45,45,45,45` + 强冷
+  `MODE=1 DESIRE_TEMP=42 ALARM_TEMP=48`；改 80 → `vitr=80,45,45,45,45`
+  + 保温 `MODE=3 DESIRE_TEMP=45 DELAY_OFF=600`（无 ALARM）。仓库 Windows
+  用例文本里的 `ALARM_TEMP=45` 是 2.4.2 之前的旧值（Windows 2.4.2 核对
+  为 48）；macOS 端口按 48 断言。
+
+### 22.19 混色批量对话框（m3k 已打通）
+
+- 侧栏 `Color Mixing Match` 打开的是**独立窗口**（title 相同，layer 8，
+  约 500x728）。OCR 时注意：`recognize_text(capture_screen().crop(win.rect),
+  Rect(dlg_rel...))` 返回的是**主窗口相对坐标**，不是对话框相对坐标；点击
+  必须加 `win.rect.x/y`（本项目因此多花了一轮探针）。
+- 关键坐标（主窗口相对）：Match Mode 组合框 `(482,119)`；下拉的
+  Auto/Manual 在 y≈153/179；`Start Matching (650,117)`；`Cancel (458,761)`；
+  `Confirm (690,761)`。
+- Manual + Start Matching 后：Matched 预览由灰色占位变为彩色（饱和占比
+  实测 **0 → 0.557**），Color Mapping 行与 → 出现，并弹
+  `The mix ratios for 7 ... outside the recommended ranges` 横幅。
+  Confirm 关闭窗口。该窗口是 m3l/m3m/m3r/m3s/m4b 等批量对话框用例的共用面。
+- 映射行 tooltip（m3l）：wx system tooltip 在 macOS 上需要**约 2.5s**
+  才弹出（1.2s 时读不到）；悬停窗口相对 (400,725) 后 OCR
+  `Color Difference: Good (AE=0.0)`，等级带 Good<=4 / Fair<=8 / Poor>8
+  与值一致。
+- **m3m 预研**：Manual 的 Filament Setup 卡片在 macOS 默认就是 **4 行**
+  （Generic PETG + 3× PLA Silk，= min(4, n_physical)），不是 Windows 用例
+  预期的 2 行；卡片右上角候选点 (664/682/700, 210/228) 悬停只读到行文本，
+  未定位到 add/remove 图标。m3m 暂缓，后续需重新标定按钮几何。
+- **m3m 已打通**：Manual 卡片默认 4 行（caps），右上角 **− / + 图标**在
+  主窗口相对 `(784,186)` / `(802,186)`；实测 4→3→2→2（floor=2），
+  再 2→3→4→4（cap=4）。Start Matching 后横幅为
+  `The mix ratios for 7 ... outside the recommended ranges`（macOS 文案无
+  Windows 的 "0%-70%"，按实际文案断言）。
+- 启动偶发 `no stable main window within 150s`（同机冷启动/残留），直接
+  重试一次即可（runner 的失败重试 1 次也会覆盖）。
+- **m3s 已打通**：对话框控件 tooltip（2.5s 悬停）实测：
+  + 图标 `(802,186)` → `Add filament`；Match Mode 组合框 `(482,119)` →
+  `Manually select filaments from the current list for color mixing.`；
+  匹配后映射行 `(400,725)` → `Color Difference: Good (AE=0.0)`。
+- **m3r**：匹配太快，3s 的 0.2s OCR 轮询未捕捉到 Stop/进度态；按 Windows
+  用例的同一口径接受 "fast match, transient missed — completion below"，
+  硬判据是 Color Mapping 渲染且 Stop 消失。
+- **m4b 已打通**：批量对话框 Auto 推荐卡与 Manual 组合框各 4 行；
+  Start Matching → Confirm 后侧栏物理耗材 **5 → 4**（未选中的槽 5 被移除，
+  与源码 kept_physical 语义一致）。侧栏行数用 OCR 标签计数
+  （x<330、400<y<500）。
+- **Add Mix 对话框入口未定位（m3t/u/v/x/y 暂缓）**：Color Mixing 面板的
+  AX 按钮只有 (372,490/524/558) 与 (380,452)；逐个点击后 (372,558) 打开的是
+  `Object/part setting` 参数表，没有 Add Mix 窗口。`Color Mixing` 头部
+  的“+”可能是 hover 显示的自绘按钮，需另做像素/悬停标定。
+- **m4d 已打通**：Filaments 头部图标在 **y=375**（不是 452）：垃圾桶
+  `(378,375)`、加号 `(391,375)`；452 附近是耗材行的预设菜单。混合条目
+  "..." 在 **`(191,562)`**，菜单 Edit `(198,584)` / Merge with
+  `(196,608)` / Delete `(198,632)`；悬停 Merge with 后物理目标 flyout 在
+  x≈350，首个 Generic PETG 点击 `(400,615)` → 条目消失、物理耗材不变。
+  删除方案引用耗材时弹 title='Warning' 窗口（632,422,656,180），文案
+  `This filament is used in the following mixed filament configurations ...
+  Continue?`，OK/Cancel 在窗口相对 `(724,476)/(826,478)`。实测删除序列：
+  5→4→3 静默且方案保留；删第 3 个时 Warning，Cancel 保持 3、OK 级联
+  （方案消失、rows=2）；删到 1 时 Color Mixing 面板隐藏、trash 失效。
+
+### 22.20 Add Mix 对话框（m3t 预研）
+
+- **入口**：Color Mixing 头部青色 “+” 在主窗口相对 **`(388,521)`**（0.8 布局；
+  0.4 布局在视频里是 (388,493)）。点开独立窗口 `Add Mix`（约 380x694，
+  layer 8）。
+- **Ratio tab 默认**：两行 Filament Selection（F1 PETG + F2 PLA Silk），
+  跨类型横幅 “Filament 1 and Filament 2 cannot be mixed…”，50%/50% 图例。
+- **行 1 下拉**（点 (566,255)）只列未使用耗材（1 Generic PETG、3/4/5 PLA
+  Silk）；选一个 PLA（下拉项 (558,321)）横幅消失、预览变绿/黄，布局整体
+  上移 30px。
+- **比例条**：位于图例上方约 18px；端点点击 x=**450**（左）→ 90%/10%，
+  x=**735**（右）→ 10%/90%（两侧都夹到 10% 下限/90% 上限）。极端比例后
+  弹 `Filament 3 ratio is too high. Mix may be affected.`，布局再下移 30px，
+  下一次点击前要用新的图例 y 重新计算条的位置。
+- **行数**：头部 `Filament Selection` 右侧的 + 在其中心
+  （约 (735, 头部中心 y)）可把行数 2→3；到达 3 行上限后继续点同一点
+  **未观察到移除**（Windows 用例期望按钮切换为 REMOVE）。m3t 暂不注册，
+  后续需再找上限后的 remove 热区或确认这是 macOS 行为差异。
+- **m3u 已打通（Ratio 往返）**：Add Mix 里选兼容 PLA 后，点 Mixing
+  Recommendations 下方第一个饱和色块（实测 `(458,639)`）→ 图例回到 50/50；
+  OK 后侧栏新增一条（两列布局，y=564，如 `F2 50%+F3 50%`）。点该标签打开
+  title='Edit Mix'（同几何），Ratio 激活、图例 50/50；比例条在图例上方
+  18px（图例 y=385 → 条 y=367）：左端 `(450,367)` → 90/10，中点
+  `(600,367)` → ~47/53；OK 后标签原地更新为 `F2 90%+F3 10%`。重开改比例
+  后 Cancel 标签不变；再次 Add Mix 改比例后 Cancel 不新增条目。
+- **m3y 已打通（Gradient）**：Add Mix → Gradient tab `(710,105)`；兼容后
+  两行在 y=217/259、Mix Effect 标题 (452,331)；切行 1 到最后一个 PLA
+  （下拉最后一项）会重绘渐变（Mix Effect 区域 diff≈0.57）。OK 默认注册
+  `F3->F2`；点条目进 Edit Mix（仍为 Gradient 内容），方向交换按钮在
+  窗口相对 `(734,186)`，点击后 OK 标签变 `F2->F3`。再次 Add Mix → Gradient
+  → Cancel 不新增条目。
+- **m4i 已打通（混色切片）**：先注册 Ratio（推荐色块 → OK，条目
+  `F2 50%+F3 50%`）和 Gradient（Gradient tab → 兼容 → OK，条目
+  `F3->F2`），再切片导出。实测 gcode 1.35MB，换刀指令
+  `T2/T1/T4/T3/T0`（5 种），用量 [1..5]。
+- **m4e 已打通（涂色调色板）**：选中 cube 后，3D 工具条 Color Painting
+  图标在窗口相对 `(996,90)`（tooltip `Color painting [N]`；兜底可从
+  x=480 起 12px 步进 hover 扫描）。激活后面板出现 `Filaments` /
+  `Selected filament` / `Remap filaments` / `Erase all painting`；调色板
+  色块在 x 860..1200、y 120..190 的饱和列投影为 5 段
+  （903-926 / 961-971 / 1013-1022 / 1116-1125 / 1167-1176）→ 5 个瓦片。
+  再点图标可关闭，面板消失。
+
+### 22.21 用例录像（macOS，2026-11-20）
+
+- **挂载点**：`tests/engine/mac_common.launch_and_focus` 在**主窗口就绪后**启动
+  `harness/macos_video.start()`；`close_app` / atexit / SIGTERM（runner 看门狗）
+  收尾。输出 `artifacts/mac/videos/<case>/<case>_<stamp>.mp4`，同名
+  `.timeline.jsonl`（日志行 + 点击）与 `.meta.json`（帧数/时长/停止原因）。
+  画面左上角有耗时，点击处有渐隐圆环，右下角显示最近 PASS/FAIL。
+- **不能在 launch 前开始录制**：提前起 SCK 抓帧会让 2.4.2 卡在
+  `local server init`，表现为 150s 找不到稳定主窗口（两次复现；禁用录制即通过）。
+- **不能用驱动 `capture_screen()` 逐帧抓**：每次新建 SCStream 约 120ms，
+  与用例自身的 SCK 并发时互相饿死（`SCStream produced no frame within 6.0s`），
+  5fps 录制会让 m8x_212 的菜单/对话框时序失败；2fps 仍偶发切片判定超时。
+- **不能用 `CGWindowListCreateImage` 录制**：约 6ms/帧很轻，但会漏掉应用
+  自绘对话框（m8x_212 的 Retraction 对话框整段不可见）。只作 SCK 启动失败时
+  的兜底，并在日志标注 `cgl-fallback`。
+- **采用常驻 SCStream**：录制器只建一条流（`SCStreamConfiguration`
+  `minimumFrameInterval=1/fps`），帧由其 delegate 转 CGImage，编码仍在录制线程。
+  m8x_212 对话框完整可见、案例通过；已回归 m3a / m8x_196 / m8x_125 / m8x_212。
+- 开关：`ORCA_BB_VIDEO=0` 关闭；`ORCA_BB_VIDEO_FPS=1..10`；`ORCA_BB_VIDEO_DIR`
+  改输出根。mp4v 1080p 约 8–11MB/分钟。
+- **启动残留的 “Colors” 浮窗**：macOS 的 `NSColorPanel` 是浮动工具窗，天生置顶；
+  若上次会话/共享状态把它留下，每个新实例启动后都会在录像里一直遮挡画面，
+  还会让“点色块开/关面板”的用例产生歧义。`launch_and_focus` 现在在开录前
+  遍历本 app pid 的窗口，只关闭标题为 `Colors` 的可见窗口（不碰其它进程）；
+  m8b / m8x_153 / m3x 需要时会在用例步骤中自行重新打开。2026-11-20 回归
+  m8b、m8x_153 均通过，启动首帧无浮窗。
+- **录像要包含启动向导**：录制现在在 `launch()` 的 `on_window_found` 钩子里启动
+  （主窗口出现、`dismiss_boot_blockers` 之前），并让 launcher 在录制已启动时
+  停留 2s 再关向导，避免 5fps 首帧晚于关闭动作。若缓存太热、向导不出现，可先
+  备份并移走 `~/Library/Application Support/Snapmaker_Orca`、
+  `~/Library/WebKit/com.snapmaker.snapmaker-orca`、
+  `~/Library/Caches/com.snapmaker.snapmaker-orca`（不要直接删，用
+  `.bak-<时间戳>` 重命名），冷启动后向导会在首屏出现。2026-11-20 实测 m7a
+  录像 0.8s/1.5s 帧可见 `Setup Wizard`，用例仍全项通过。
+- **Setup Wizard 要走完而不是关掉（2026-11-20）**：向导是 WebView，AX 只有窗口
+  本体，必须用 OCR 驱动。流程：`Get Started` → 区域 `Next`（默认 Asia-Pacific）
+  → UX 计划 `Skip` → Printer Selection 勾选 `Snapmaker U1` → Filament Selection
+  点 `All` 全选 → `Finish`。`complete_setup_wizard`（tests/engine/mac_common.py）
+  在 `launch()` 的 `handle_wizard` 钩子里执行，失败才回退到原来的
+  `dismiss_boot_blockers`。
+- **U1 复选框要点标签左侧**：`Snapmaker U1` 的 OCR 框是整段文字，点文字中心
+  只会悬停高亮（像素变青但移开鼠标就恢复），必须点 `u1.rect.x - 5` 的复选框
+  本体；勾选后移开鼠标仍为青色即可确认。耗材页的 `All` 是筛选复选框下方的大
+  按钮（实测相对坐标约 (63,241)），点它才会全选列表里的耗材；随后 `Finish`
+  可正常关闭向导，m7a 全项通过。
