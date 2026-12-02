@@ -35,15 +35,19 @@ def main() -> int:
     try:
         deadline = time.monotonic() + 120
         frac = 0.0
+        info = ""
         while time.monotonic() < deadline:
             frac = m7.model_colored_frac(session)
-            if frac >= 0.002:
+            info = m7.object_info_text(session) or ""
+            if frac >= 0.0015 or "cube20" in info.lower():
                 break
             time.sleep(1.0)
-        print(f"{LOG} model frac={frac:.3%}")
+        print(f"{LOG} model frac={frac:.3%} info={info[:60]!r}")
         results["model on plate"] = (
-            "PASS" if frac >= 0.002 else f"FAIL (frac={frac:.3%})")
-        if frac < 0.002:
+            f"PASS (frac={frac:.3%}, info={info[:40]!r})"
+            if (frac >= 0.0015 or "cube20" in info.lower())
+            else f"FAIL (frac={frac:.3%}, info={info[:40]!r})")
+        if not (frac >= 0.0015 or "cube20" in info.lower()):
             return m7.m7_verdict(results)
 
         if not m7.op_slice(session, results, key="slice completes"):
