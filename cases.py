@@ -241,7 +241,7 @@ CASES: dict[str, dict] = {
     },
     "m8x_230_import_3mf_project": {
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #230 先显式跑；录屏确认后启用
+        "suite": "regression", "enabled": True,  # #230 已录屏确认
     },
     "m8x_190": _r("m8", "A"),     # #190 移动（X/Y/Z 输入 100）
     "m8x_192": _r("m8", "A"),     # #192 缩放（150% 等比）
