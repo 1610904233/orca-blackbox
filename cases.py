@@ -233,7 +233,7 @@ CASES: dict[str, dict] = {
     "m8x_222": _r("m8", "A"),   # #222 PA V 形模式（Print numbers 勾选禁用，11-13 新增）
     "m8x_228_import_obj": {
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #228 先显式跑；录屏确认后启用
+        "suite": "regression", "enabled": True,  # #228 已录屏确认
     },
     "m8x_190": _r("m8", "A"),     # #190 移动（X/Y/Z 输入 100）
     "m8x_192": _r("m8", "A"),     # #192 缩放（150% 等比）
