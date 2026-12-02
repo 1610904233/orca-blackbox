@@ -257,7 +257,11 @@ CASES: dict[str, dict] = {
     },
     "m8x_234_export_plate_sliced": {
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #234 先显式跑；录屏确认后启用
+        "suite": "regression", "enabled": True,  # #234 已录屏确认
+    },
+    "m8x_235_export_all_plates_sliced": {
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #235 先显式跑；录屏确认后启用
     },
     "m8x_190": _r("m8", "A"),     # #190 移动（X/Y/Z 输入 100）
     "m8x_192": _r("m8", "A"),     # #192 缩放（150% 等比）
