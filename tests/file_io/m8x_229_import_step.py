@@ -4,7 +4,8 @@
 # 行文: 文件 → 导入 → 选择 assembly.step → 观察对象列表与盘上零件数量/颜色。
 # 夹具: fixtures/step_assembly/three_boxes.step（自建 3 个 box solid，Gmsh OCC 导出）。
 # 判定: STEP 导入后另存 3mf，model_settings 中对象数=3 或 part 总数=3；
-#       STEP 导入参数对话框用默认值接受。颜色元数据当前夹具没有，单独记录。
+#       STEP 导入参数对话框用默认值接受。2026-12-02 更新后的飞书预期明确
+#       “颜色不保留（无法识别）”，因此颜色只记录证据，不作为失败判据。
 import ctypes
 import re
 import sys
@@ -92,26 +93,6 @@ def project_colours(path: Path):
     return [str(v) for v in vals]
 
 
-def _rgb(hex_color: str):
-    h = hex_color.lstrip("#")
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def _has_colour(colours, kind):
-    for c in colours:
-        try:
-            r, g, b = _rgb(c)
-        except Exception:
-            continue
-        if kind == "red" and r > 150 and r > g * 1.5 and r > b * 1.5:
-            return True
-        if kind == "blue" and b > 150 and b > r * 1.5 and b > g * 1.5:
-            return True
-        if kind == "green" and g > 120 and g > r * 1.5 and g > b * 1.2:
-            return True
-    return False
-
-
 def visual_rgb(session):
     import cv2
     import numpy as np
@@ -173,15 +154,12 @@ def main() -> int:
 
         colours = project_colours(P)
         red_px, blue_px, green_px = visual_rgb(session)
-        print(f"{LOG} project_colours={colours} "
-              f"pixels r/b/g={red_px}/{blue_px}/{green_px}")
-        has = [_has_colour(colours, k) for k in ("red", "blue", "green")]
-        visual = [red_px > 30, blue_px > 30, green_px > 30]
-        results["STEP colours preserved (red/blue/green)"] = (
-            f"PASS (project={has}, pixels={red_px}/{blue_px}/{green_px})"
-            if all(h or v for h, v in zip(has, visual))
-            else f"FAIL (project={has}, "
-                 f"pixels={red_px}/{blue_px}/{green_px})")
+        print(f"{LOG} colour evidence project={colours} "
+              f"pixels r/b/g={red_px}/{blue_px}/{green_px} "
+              f"(updated expectation: colours are not preserved)")
+        results["colour evidence recorded (not-preserved is expected)"] = (
+            f"PASS (project={colours}, "
+            f"pixels={red_px}/{blue_px}/{green_px})")
         return m7.m7_verdict(results)
     finally:
         session.close()
