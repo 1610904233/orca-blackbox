@@ -28,12 +28,78 @@ def source_plates(path: Path) -> int:
     return cfg.count("<plate>")
 
 
+def export_all_sliced_real(session, out_path: Path):
+    """File→Export→real-click the all-plates sliced row, then save.
+
+    WM_COMMAND is dead for this 2.4.2 dropdown row (measured #235 first run:
+    id 342 sent, no save dialog), so use a real click with y candidates."""
+    import ctypes
+    from harness import export_util, topbar_util, winutil
+    out_path.unlink(missing_ok=True)
+    menu = topbar_util.open_file_menu(session)
+    if not menu:
+        return None
+    rect, hwnd, hmenu = menu
+    exp_idx = topbar_util.find_item(hmenu, "Export")
+    if exp_idx is None:
+        topbar_util.close_menu_windows(session.pid)
+        return None
+    topbar_util.hover_row(rect, len(topbar_util.menu_items(hmenu)), exp_idx)
+    sub = topbar_util.wait_submenu(session.pid, {hwnd}, timeout_s=5.0)
+    if not sub:
+        topbar_util.close_menu_windows(session.pid)
+        return None
+    srect, _shwnd, shmenu = sub
+    row_idx = topbar_util.find_item(shmenu, "Export all plate sliced file")
+    if row_idx is None:
+        print(f"{LOG} export rows={[t for _i, t, _s in topbar_util.menu_items(shmenu)]}")
+        topbar_util.close_menu_windows(session.pid)
+        return None
+    cx = (srect[0] + srect[2]) // 2
+    for y in topbar_util.submenu_row_candidates(
+            srect, len(topbar_util.menu_items(shmenu)), row_idx):
+        winutil.real_click_screen(cx, y)
+        dlg = export_util.wait_save_dialog(session.pid, timeout_s=2.5)
+        if not dlg:
+            menus = topbar_util._enum_menu_windows(session.pid)
+            if menus:
+                topbar_util.close_menu_windows(session.pid)
+                time.sleep(1.0)
+            menu = topbar_util.open_file_menu(session)
+            if not menu:
+                return None
+            rect, hwnd, hmenu = menu
+            exp_idx = topbar_util.find_item(hmenu, "Export")
+            if exp_idx is None:
+                topbar_util.close_menu_windows(session.pid)
+                return None
+            topbar_util.hover_row(rect, len(topbar_util.menu_items(hmenu)), exp_idx)
+            sub = topbar_util.wait_submenu(session.pid, {hwnd}, timeout_s=5.0)
+            if not sub:
+                return None
+            srect, _shwnd, shmenu = sub
+            row_idx = topbar_util.find_item(shmenu, "Export all plate sliced file")
+            if row_idx is None:
+                return None
+            cx = (srect[0] + srect[2]) // 2
+            continue
+        edit = export_util.find_edit(dlg[3])
+        if edit is None:
+            return None
+        winutil.select_all(edit)
+        winutil.msg_text(edit, str(out_path))
+        ctypes.WinDLL("user32").SendMessageW(dlg[3], 0x0111, 1, 0)
+        topbar_util.close_menu_windows(session.pid)
+        return dlg
+    topbar_util.close_menu_windows(session.pid)
+    return None
+
+
 def main() -> int:
     import argparse
     from m2_slice_chain import wait_model_loaded, wait_slicing_done
     from m3_common import add_common_args, boot_session
     from m3f_multi_plate import switch_to_slice_all
-    from m9_baseline import export_all_sliced
     from harness import export_util, winutil
 
     ap = add_common_args(argparse.ArgumentParser(), default_model=SRC)
@@ -68,7 +134,7 @@ def main() -> int:
         if not done:
             return __import__("m3_common").verdict(results)
 
-        if not export_all_sliced(session, OUT):
+        if not export_all_sliced_real(session, OUT):
             results["export all plate sliced file"] = "FAIL"
             return __import__("m3_common").verdict(results)
         results["gcode.3mf written"] = (
