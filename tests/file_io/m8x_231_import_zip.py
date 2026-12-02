@@ -48,20 +48,33 @@ def import_zip(session, path: Path):
 def accept_import_dialog(session, timeout_s=8.0):
     import m7_common as m7
     from harness import export_util, winutil
+
+    def click(hwnd, kids, label):
+        for text, rect, _child in kids:
+            if (text or "").strip().lower() == label:
+                x = (rect[0] + rect[2]) // 2
+                y = (rect[1] + rect[3]) // 2
+                winutil.msg_click_screen(x, y, root_hwnd=hwnd)
+                print(f"{LOG} clicked {text!r}")
+                return True
+        return False
+
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         for cls, title, _rect, hwnd in m7._visible_toplevels(session.pid):
             if cls != "#32770" or "choose one or more" in (title or "").lower():
                 continue
             kids = export_util._children_texts(hwnd)
-            print(f"{LOG} import dialog title={title!r} children={[t for t, _r, _h in kids]}")
-            for text, rect, _child in kids:
-                if (text or "").strip().lower() == "ok":
-                    x = (rect[0] + rect[2]) // 2
-                    y = (rect[1] + rect[3]) // 2
-                    winutil.msg_click_screen(x, y, root_hwnd=hwnd)
-                    print(f"{LOG} import dialog accepted")
+            print(f"{LOG} import dialog title={title!r} "
+                  f"children={[t for t, _r, _h in kids]}")
+            if "archive preview" in (title or "").lower():
+                click(hwnd, kids, "all")
+                time.sleep(0.6)
+                if click(hwnd, kids, "open"):
                     return True
+                continue
+            if click(hwnd, kids, "ok"):
+                return True
             winutil.press_enter(hwnd)
             return True
         time.sleep(0.5)
