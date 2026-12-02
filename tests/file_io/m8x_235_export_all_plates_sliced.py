@@ -62,8 +62,8 @@ def export_all_sliced_real(session, out_path: Path):
     cx = (srect[0] + srect[2]) // 2
     for y in topbar_util.submenu_row_candidates(
             srect, len(topbar_util.menu_items(shmenu)), row_idx):
-        winutil.force_set_foreground(session.hwnd)
-        winutil.real_click_screen(cx, y)
+        print(f"{LOG} export click candidate y={y}")
+        winutil.real_click_with_foreground(session.hwnd, cx, y)
         dlg = export_util.wait_save_dialog(session.pid, timeout_s=2.5)
         if not dlg:
             menus = topbar_util._enum_menu_windows(session.pid)
@@ -138,6 +138,7 @@ def main() -> int:
         results["slice all completes"] = "PASS" if done else "FAIL"
         if not done:
             return __import__("m3_common").verdict(results)
+        time.sleep(10.0)  # let ALL plate slice results settle before export
 
         if not export_all_sliced_real(session, OUT):
             results["export all plate sliced file"] = "FAIL"
