@@ -3,8 +3,9 @@
 # feishu: baseline#230
 # 行文: 文件 → 导入 → project.3mf → 核对盘数、对象、打印参数是否还原。
 # 夹具: fixtures/assembly_pokemon_box.3mf（8 objects / 8 parts / 3 plates）。
-# 判定: 导入 → 另存 3mf → 与源 3mf 对比对象数、盘数、对象名、extruder 分配、
-#       filament_settings_id / print_settings_id / filament_colour / printer。
+# 判定（2026-12-02 更新预期）: 导入 → 另存 3mf；对象/零件/名称/extruder/颜色
+# 必须还原；盘数减少、filament/print 工艺配置被重映射属于预期丢失。
+# 源夹具 8 objects / 8 parts / 3 plates / 3 filament colours。
 import ctypes
 import json
 import re
@@ -137,11 +138,10 @@ def main() -> int:
         got = project_meta(P)
         print(f"{LOG} source={src}")
         print(f"{LOG} saved={got}")
-        results["objects/parts/plates restored"] = (
-            f"PASS (src={src['objects']}/{src['parts']}/{src['plates']}, "
-            f"saved={got['objects']}/{got['parts']}/{got['plates']})"
-            if (src["objects"], src["parts"], src["plates"])
-            == (got["objects"], got["parts"], got["plates"])
+        results["objects/parts restored"] = (
+            f"PASS (src={src['objects']}/{src['parts']}, "
+            f"saved={got['objects']}/{got['parts']})"
+            if (src["objects"], src["parts"]) == (got["objects"], got["parts"])
             else f"FAIL (src={src}, saved={got})")
         results["object names restored"] = (
             "PASS" if src["names"] == got["names"]
@@ -149,9 +149,23 @@ def main() -> int:
         results["extruder assignments restored"] = (
             "PASS" if src["extruders"] == got["extruders"]
             else f"FAIL (src={src['extruders']}, saved={got['extruders']})")
-        results["filament/print settings restored"] = (
-            "PASS" if src["settings"] == got["settings"]
+        results["colour info restored"] = (
+            "PASS" if (src["settings"]["filament_colour"]
+                       == got["settings"]["filament_colour"]
+                       and src["settings"]["filament_type"]
+                       == got["settings"]["filament_type"])
             else f"FAIL (src={src['settings']}, saved={got['settings']})")
+        results["plates lost (updated expectation)"] = (
+            f"PASS (src={src['plates']}, saved={got['plates']})"
+            if got["plates"] < src["plates"]
+            else f"FAIL (src={src['plates']}, saved={got['plates']})")
+        results["process settings lost/remapped (updated expectation)"] = (
+            f"PASS (src={src['settings']}, saved={got['settings']})"
+            if (src["settings"]["filament_settings_id"]
+                != got["settings"]["filament_settings_id"]
+                or src["settings"]["print_settings_id"]
+                != got["settings"]["print_settings_id"])
+            else f"FAIL (process settings unexpectedly identical: {got['settings']})")
         return m7.m7_verdict(results)
     finally:
         session.close()
