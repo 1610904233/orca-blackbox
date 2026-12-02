@@ -81,6 +81,49 @@ def project_objects(path: Path):
     return names, parts
 
 
+def project_colours(path: Path):
+    import json
+    with zipfile.ZipFile(path) as z:
+        cfg = json.loads(z.read("Metadata/project_settings.config")
+                         .decode("utf-8", "replace"))
+    vals = cfg.get("filament_colour") or []
+    if isinstance(vals, str):
+        vals = [vals]
+    return [str(v) for v in vals]
+
+
+def _rgb(hex_color: str):
+    h = hex_color.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _has_colour(colours, kind):
+    for c in colours:
+        try:
+            r, g, b = _rgb(c)
+        except Exception:
+            continue
+        if kind == "red" and r > 150 and r > g * 1.5 and r > b * 1.5:
+            return True
+        if kind == "blue" and b > 150 and b > r * 1.5 and b > g * 1.5:
+            return True
+        if kind == "green" and g > 120 and g > r * 1.5 and g > b * 1.2:
+            return True
+    return False
+
+
+def visual_rgb(session):
+    import cv2
+    import numpy as np
+    from harness import anchors
+    vp = anchors.viewport_crop(anchors.capture_bgr(session))
+    b, g, r = cv2.split(vp)
+    red = int(np.count_nonzero((r > 150) & (g < 90) & (b < 90)))
+    blue = int(np.count_nonzero((b > 150) & (r < 90) & (g < 90)))
+    green = int(np.count_nonzero((g > 120) & (r < 90) & (b < 120)))
+    return red, blue, green
+
+
 def main() -> int:
     import argparse
     import m7_common as m7
@@ -127,6 +170,18 @@ def main() -> int:
             f"PASS (objects={len(names)}, parts={parts})"
             if len(names) == 3 or parts == 3
             else f"FAIL (objects={names}, parts={parts})")
+
+        colours = project_colours(P)
+        red_px, blue_px, green_px = visual_rgb(session)
+        print(f"{LOG} project_colours={colours} "
+              f"pixels r/b/g={red_px}/{blue_px}/{green_px}")
+        has = [_has_colour(colours, k) for k in ("red", "blue", "green")]
+        visual = [red_px > 30, blue_px > 30, green_px > 30]
+        results["STEP colours preserved (red/blue/green)"] = (
+            f"PASS (project={has}, pixels={red_px}/{blue_px}/{green_px})"
+            if all(h or v for h, v in zip(has, visual))
+            else f"FAIL (project={has}, "
+                 f"pixels={red_px}/{blue_px}/{green_px})")
         return m7.m7_verdict(results)
     finally:
         session.close()
