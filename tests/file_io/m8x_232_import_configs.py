@@ -130,6 +130,19 @@ def main() -> int:
                 bad[name] = got
         results["preset parameters correct"] = (
             "PASS" if not bad else f"FAIL (mismatches={bad})")
+
+        # UI evidence for the recording: open the filament preset picker and
+        # actually switch the slot to each imported preset; the combo text is
+        # the visible proof that the three names reached the dropdown.
+        accept_import_dialog(session, timeout_s=3.0)
+        import m8_common as m8
+        for suffix in ("232-A", "232-B", "232-C"):
+            now = m8.switch_filament_preset(session, 1, suffix, tries=12)
+            print(f"{LOG} UI switch {suffix!r} -> {now!r}")
+            results[f"UI preset list contains {suffix}"] = (
+                f"PASS ({now})" if suffix in (now or "")
+                else f"FAIL ({now!r})")
+            time.sleep(1.2)
         return m7.m7_verdict(results)
     finally:
         session.close()
