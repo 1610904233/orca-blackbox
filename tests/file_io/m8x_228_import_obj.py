@@ -91,6 +91,37 @@ def import_obj(session, path: Path):
     return False
 
 
+def confirm_import_dialog(session):
+    """The OBJ import path can raise a second #32770 (format parameters or an
+    error). Log it, accept the default button, and let the caller judge the
+    resulting model state."""
+    from harness import mixing_util, winutil
+    time.sleep(2.0)
+    for hwnd, pid in winutil.enum_windows():
+        if pid != session.pid:
+            continue
+        cls = winutil.window_class(hwnd)
+        title = winutil.window_title(hwnd)
+        if cls != "#32770" or "choose one or more" in title.lower():
+            continue
+        kids = mixing_util.children(hwnd)
+        print(f"{LOG} import dialog title={title!r} "
+              f"children={[(t, c) for t, c, _r, _h in kids]}")
+        for text, _cls, rect, child in kids:
+            label = (text or "").strip().lower()
+            if label in {"ok", "import", "confirm", "确定", "导入"}:
+                x = (rect[0] + rect[2]) // 2
+                y = (rect[1] + rect[3]) // 2
+                winutil.msg_click_screen(x, y, root_hwnd=hwnd)
+                print(f"{LOG} import dialog accepted via {text!r}")
+                return True
+        winutil.press_enter(hwnd)
+        print(f"{LOG} import dialog default-Enter sent")
+        return True
+    print(f"{LOG} no import options dialog found")
+    return False
+
+
 def main() -> int:
     import argparse
     import m7_common as m7
@@ -114,6 +145,7 @@ def main() -> int:
         if not import_obj(session, OBJ):
             results["File -> Import -> OBJ"] = "FAIL (import dispatch/dialog)"
             return m7.m7_verdict(results)
+        confirm_import_dialog(session)
 
         deadline = time.monotonic() + 120
         frac = frac0
