@@ -42,6 +42,32 @@ def material_colors(path: Path):
     return colors, ids
 
 
+def project_colour_info(path: Path):
+    """(filament_colour list, paint_color values from the object meshes).
+
+    Orca's OBJ importer writes the imported colour mapping into
+    project_settings.config's filament_colour array and marks painted faces
+    with paint_color=N in the per-object .model (there is no basematerials
+    table for this path)."""
+    import json
+    with zipfile.ZipFile(path) as z:
+        cfg = json.loads(z.read("Metadata/project_settings.config")
+                         .decode("utf-8", "replace"))
+        colours = cfg.get("filament_colour") or []
+        if isinstance(colours, str):
+            colours = [colours]
+        paint = []
+        extruders = []
+        for name in z.namelist():
+            if name.startswith("3D/Objects/") and name.endswith(".model"):
+                txt = z.read(name).decode("utf-8", "replace")
+                paint += re.findall(r'paint_color="(\d+)"', txt)
+        settings = z.read("Metadata/model_settings.config").decode(
+            "utf-8", "replace")
+        extruders = re.findall(r'key="extruder" value="(\d+)"', settings)
+    return [str(c) for c in colours], paint, extruders
+
+
 def rgb(hex_color: str):
     h = hex_color.lstrip("#")
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
@@ -107,14 +133,27 @@ def confirm_import_dialog(session):
         kids = mixing_util.children(hwnd)
         print(f"{LOG} import dialog title={title!r} "
               f"children={[(t, c) for t, c, _r, _h in kids]}")
-        for text, _cls, rect, child in kids:
-            label = (text or "").strip().lower()
-            if label in {"ok", "import", "confirm", "确定", "导入"}:
-                x = (rect[0] + rect[2]) // 2
-                y = (rect[1] + rect[3]) // 2
-                winutil.msg_click_screen(x, y, root_hwnd=hwnd)
-                print(f"{LOG} import dialog accepted via {text!r}")
-                return True
+
+        def click_label(label):
+            for text, _cls, rect, _child in kids:
+                if (text or "").strip().lower() == label:
+                    x = (rect[0] + rect[2]) // 2
+                    y = (rect[1] + rect[3]) // 2
+                    winutil.msg_click_screen(x, y, root_hwnd=hwnd)
+                    print(f"{LOG} import dialog clicked {text!r}")
+                    return True
+            return False
+
+        # Default OK maps the two OBJ colour clusters onto the nearest existing
+        # filament slots; with the seeded multi-filament profile the blue
+        # cluster can land on a red slot. "Append" adds the cluster colours to
+        # the filament list first, so the two face colours survive.
+        if click_label("append"):
+            time.sleep(1.5)
+            kids = mixing_util.children(hwnd)
+            print(f"{LOG} after Append: {[(t, c) for t, c, _r, _h in kids]}")
+        if click_label("ok"):
+            return True
         winutil.press_enter(hwnd)
         print(f"{LOG} import dialog default-Enter sent")
         return True
@@ -173,17 +212,25 @@ def main() -> int:
             f"PASS ({names})" if items else "FAIL (no items)")
 
         colors, ids = material_colors(P)
-        has_red = any(is_red(c) for c in colors)
-        has_blue = any(is_blue(c) for c in colors)
-        print(f"{LOG} 3mf colors={colors} material_ids={sorted(ids)}")
-        if has_red and has_blue and len(ids) >= 2:
+        proj_colors, paint, extruders = project_colour_info(P)
+        all_colors = colors + proj_colors
+        has_red = any(is_red(c) for c in all_colors)
+        has_blue = any(is_blue(c) for c in all_colors)
+        face_ids = set(paint) | set(extruders)
+        print(f"{LOG} 3mf display={colors} project_colors={proj_colors} "
+              f"material_ids={sorted(ids)} paint={paint} extruders={extruders}")
+        two_colors = has_red and has_blue and (
+            len(set(paint)) >= 2 or len(face_ids) >= 2)
+        if two_colors:
             results["two material colours in 3mf"] = (
-                f"PASS (colors={colors}, ids={sorted(ids)})")
+                f"PASS (colors={all_colors}, paint={paint}, "
+                f"extruders={extruders})")
         else:
             red_px, blue_px = visual_red_blue(session)
             print(f"{LOG} visual red/blue pixels={red_px}/{blue_px}")
             results["two material colours in 3mf"] = (
-                f"FAIL (colors={colors}, ids={sorted(ids)}, "
+                f"FAIL (display={colors}, project={proj_colors}, "
+                f"paint={paint}, extruders={extruders}, "
                 f"pixels={red_px}/{blue_px})")
             if red_px > 50 and blue_px > 50:
                 results["two material colours visible"] = (
