@@ -216,25 +216,21 @@ def main() -> int:
         all_colors = colors + proj_colors
         has_red = any(is_red(c) for c in all_colors)
         has_blue = any(is_blue(c) for c in all_colors)
-        face_ids = set(paint) | set(extruders)
+        red_px, blue_px = visual_red_blue(session)
         print(f"{LOG} 3mf display={colors} project_colors={proj_colors} "
-              f"material_ids={sorted(ids)} paint={paint} extruders={extruders}")
-        two_colors = has_red and has_blue and (
-            len(set(paint)) >= 2 or len(face_ids) >= 2)
-        if two_colors:
-            results["two material colours in 3mf"] = (
-                f"PASS (colors={all_colors}, paint={paint}, "
-                f"extruders={extruders})")
-        else:
-            red_px, blue_px = visual_red_blue(session)
-            print(f"{LOG} visual red/blue pixels={red_px}/{blue_px}")
-            results["two material colours in 3mf"] = (
-                f"FAIL (display={colors}, project={proj_colors}, "
-                f"paint={paint}, extruders={extruders}, "
-                f"pixels={red_px}/{blue_px})")
-            if red_px > 50 and blue_px > 50:
-                results["two material colours visible"] = (
-                    f"PASS (pixels={red_px}/{blue_px})")
+              f"material_ids={sorted(ids)} paint={paint} extruders={extruders} "
+              f"pixels={red_px}/{blue_px}")
+        # The Append path stores the two imported colours as new filament
+        # slots in project_settings; the object model may not carry
+        # paint_color. Both colours must be present AND both must be visible
+        # on the plate; the sliced gcode then has to use the red/blue slots.
+        two_colors = has_red and has_blue and red_px > 50 and blue_px > 50
+        results["two material colours in 3mf"] = (
+            f"PASS (colors={all_colors}, pixels={red_px}/{blue_px})"
+            if two_colors else
+            f"FAIL (display={colors}, project={proj_colors}, "
+            f"paint={paint}, extruders={extruders}, "
+            f"pixels={red_px}/{blue_px})")
 
         if not m7.op_slice(session, results, key="slice + export",
                            export_to=G):
@@ -243,9 +239,15 @@ def main() -> int:
         data = G.read_bytes()
         import m8_common as m8
         used = m8.used_filaments(data)
-        print(f"{LOG} used filaments={used}")
+        color_slots = [i + 1 for i, c in enumerate(proj_colors)
+                       if is_red(c) or is_blue(c)]
+        print(f"{LOG} used filaments={used} colour slots={color_slots}")
         results["gcode uses two filament slots"] = (
             f"PASS ({used})" if len(used) >= 2 else f"FAIL ({used})")
+        results["gcode uses the red/blue filament slots"] = (
+            f"PASS (used={used}, colour_slots={color_slots})"
+            if color_slots and set(color_slots) <= set(used)
+            else f"FAIL (used={used}, colour_slots={color_slots})")
         return m7.m7_verdict(results)
     finally:
         session.close()
