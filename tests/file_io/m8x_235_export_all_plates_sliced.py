@@ -36,6 +36,8 @@ def export_all_sliced_real(session, out_path: Path):
     import ctypes
     from harness import export_util, topbar_util, winutil
     out_path.unlink(missing_ok=True)
+    winutil.force_set_foreground(session.hwnd)
+    time.sleep(0.6)
     menu = topbar_util.open_file_menu(session)
     if not menu:
         return None
@@ -50,14 +52,17 @@ def export_all_sliced_real(session, out_path: Path):
         topbar_util.close_menu_windows(session.pid)
         return None
     srect, _shwnd, shmenu = sub
+    rows = topbar_util.menu_items(shmenu)
+    print(f"{LOG} export submenu={[(i, t, s) for i, t, s in rows]} srect={srect}")
     row_idx = topbar_util.find_item(shmenu, "Export all plate sliced file")
     if row_idx is None:
-        print(f"{LOG} export rows={[t for _i, t, _s in topbar_util.menu_items(shmenu)]}")
         topbar_util.close_menu_windows(session.pid)
         return None
+    print(f"{LOG} export row={rows[row_idx] if row_idx < len(rows) else None}")
     cx = (srect[0] + srect[2]) // 2
     for y in topbar_util.submenu_row_candidates(
             srect, len(topbar_util.menu_items(shmenu)), row_idx):
+        winutil.force_set_foreground(session.hwnd)
         winutil.real_click_screen(cx, y)
         dlg = export_util.wait_save_dialog(session.pid, timeout_s=2.5)
         if not dlg:
