@@ -156,18 +156,46 @@ def wait_export_all_enabled(session, timeout_s=1800):
 
 
 def export_all_sliced(session, out_path: Path):
-    """Dispatch the all-plates export (WM_COMMAND — #234's proven route for
-    the sibling row) and return the save dialog; one retry for transients."""
-    import m7_common as m7
+    """Show the export in the recording: open File, hover Export so the
+    submenu is really on screen (2.5s hold), then dispatch its row via
+    WM_COMMAND (the gate above proves the row is enabled) and return the save
+    dialog. HMENU-only dispatch left the submenu invisible, so the first
+    confirmation video showed no export step at all (measured 12-03)."""
+    from harness import export_util, topbar_util
     out_path.unlink(missing_ok=True)
-    dlg = None
     for attempt in (1, 2):
-        dispatched, dlg = m7.file_menu_dispatch(
-            session, "Export all plate sliced file", expect_dialog=True,
-            via="Export")
-        print(f"{LOG} export dispatch#{attempt}={dispatched}, "
-              f"dialog={dlg and dlg[1]!r}")
-        if dispatched and dlg:
+        menu = topbar_util.open_file_menu(session)
+        if not menu:
+            print(f"{LOG} export: File menu did not open")
+            time.sleep(2.0)
+            continue
+        rect, hwnd, hmenu = menu
+        exp_idx = topbar_util.find_item(hmenu, "Export")
+        if exp_idx is None:
+            topbar_util.close_menu_windows(session.pid)
+            time.sleep(2.0)
+            continue
+        topbar_util.hover_row(rect, len(topbar_util.menu_items(hmenu)), exp_idx)
+        sub = topbar_util.wait_submenu(session.pid, {hwnd}, timeout_s=5.0)
+        if not sub:
+            print(f"{LOG} export: Export submenu did not open")
+            topbar_util.close_menu_windows(session.pid)
+            time.sleep(2.0)
+            continue
+        srect, _shwnd, shmenu = sub
+        rows = topbar_util.menu_items(shmenu)
+        row_idx = topbar_util.find_item(shmenu, "Export all plate sliced file")
+        if row_idx is None:
+            topbar_util.close_menu_windows(session.pid)
+            time.sleep(2.0)
+            continue
+        print(f"{LOG} export submenu visible {srect} row={rows[row_idx][1]!r}")
+        time.sleep(2.5)  # hold the submenu on screen for the recording
+        topbar_util.activate_menu_item(session, shmenu, row_idx)
+        dlg = export_util.wait_save_dialog(session.pid, timeout_s=15.0)
+        topbar_util.close_menu_windows(session.pid)
+        print(f"{LOG} export dispatch#{attempt} dialog={dlg and dlg[1]!r}")
+        if dlg:
             return dlg
         time.sleep(2.0)
     return None
@@ -264,6 +292,7 @@ def main() -> int:
             return __import__("m3_common").verdict(results)
         winutil.select_all(edit)
         winutil.msg_text(edit, str(OUT))
+        time.sleep(2.0)  # keep the filled save dialog on screen for the video
         import ctypes
         ctypes.WinDLL("user32").SendMessageW(dlg[3], 0x0111, 1, 0)  # IDOK
 
