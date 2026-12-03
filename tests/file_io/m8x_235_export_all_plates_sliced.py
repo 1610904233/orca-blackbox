@@ -208,6 +208,14 @@ def main() -> int:
     OUT.unlink(missing_ok=True)
     session = boot_session(args, model=args.model)
     try:
+        # Raise the app above the runner's console AFTER boot_session's
+        # hands-off window (interfering earlier kills the CLI auto-load,
+        # PITFALLS m2). Without this a cold-booted suite console can stay in
+        # front and black out the confirmation recording (measured 12-03).
+        fg_ok = winutil.force_set_foreground(session.hwnd)
+        print(f"{LOG} app foreground={fg_ok}")
+        time.sleep(0.5)
+
         ok_open, title, frac = wait_project_open(session, timeout_s=120)
         print(f"{LOG} project open={ok_open} title={title!r} frac={frac:.3%}")
         results["multi-plate project opens"] = (

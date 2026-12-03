@@ -260,7 +260,11 @@ if (`$failed) { "FAILED: `$(`$failed -join ' ')" | Add-Content C:\coil\regress_s
 "@
   [IO.File]::WriteAllText('C:\coil\run_suite.ps1', $runner)
   Unregister-ScheduledTask -TaskName suite -Confirm:$false -ErrorAction SilentlyContinue
-  $a = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -File C:\coil\run_suite.ps1 " + $caseStr)
+  # -WindowStyle Hidden: the suite console otherwise sits on the INTERACTIVE
+  # desktop and lands IN FRONT of the app after a cold boot (measured 12-03:
+  # the #235 confirmation video was covered by a black console window for the
+  # whole run). Logs go to files; nothing needs the console rendered.
+  $a = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ("-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\coil\run_suite.ps1 " + $caseStr)
     $st = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 6)
   $p = New-ScheduledTaskPrincipal -GroupId "INTERACTIVE"
   Register-ScheduledTask -TaskName "suite" -Action $a -Settings $st -Principal $p -Force | Out-Null
