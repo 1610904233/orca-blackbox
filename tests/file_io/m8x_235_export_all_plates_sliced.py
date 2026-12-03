@@ -323,6 +323,25 @@ def main() -> int:
             else f"FAIL (bad={bad}, details={details})")
         return __import__("m3_common").verdict(results)
     finally:
+        # The project counts as modified after slicing, so WM_CLOSE pops a
+        # modal 'unsaved changes' prompt that covered the All-Plates stats in
+        # the confirmation video (measured 12-03). Answer Discard; the
+        # exported file is already on disk and verified above.
+        try:
+            import m7_common as m7
+            winutil.close_window(session.hwnd)
+            dlg = None
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and session.alive():
+                dlg = m7.wait_dialog(session.pid, timeout_s=0.5)
+                if dlg:
+                    break
+            if dlg:
+                print(f"{LOG} close prompt: {dlg[1]!r}")
+                m7.click_dialog_button(dlg[3], "discard")
+                time.sleep(1.0)
+        except Exception as exc:  # closing must never rewrite the verdict
+            print(f"{LOG} close prompt handling failed: {exc}")
         session.close()
         print(f"{LOG} app closed")
 
