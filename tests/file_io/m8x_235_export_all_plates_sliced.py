@@ -279,7 +279,14 @@ def main() -> int:
             "FAIL (export row stayed disabled — some plate not sliced)")
         if elapsed is None:
             return __import__("m3_common").verdict(results)
-        time.sleep(2.0)  # let the last plate's result settle before export
+        # The export row enables as soon as every plate's slice result exists,
+        # but the app repaints the 'Slice complete' toast / All-Plates stats a
+        # few seconds later — the gate's repeated File-menu polling queues
+        # those UI events behind the popup modal loops (measured 12-03: the
+        # video looked like it exported mid-slice at 80%). Settle hands-off so
+        # the recording shows all plates complete BEFORE the export step.
+        print(f"{LOG} all plates complete; waiting for the slice UI to settle")
+        time.sleep(8.0)
 
         dlg = export_all_sliced(session, OUT)
         results["export all plate sliced file"] = "PASS" if dlg else "FAIL"
