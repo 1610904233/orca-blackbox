@@ -50,7 +50,7 @@ from mac_common import (  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m3u"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-ADD_BTN = (388, 521)
+ADD_BTN = (391, 535)
 
 
 def mix_window(driver, app, win, needle):

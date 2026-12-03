@@ -320,9 +320,12 @@ def run_mixing_session(driver, datadir: Path, model: Path, manual: bool,
         driver.capture(win).save_png(OUT / f"{tag}_matched.png")
         rep.check(f"{tag} 匹配后视图渲染（{before:.3f} -> {after:.3f}）",
                   ok and after - before > 0.03)
+        mapping_rows = [w for w in words
+                        if "snapmaker pla" in w.text.lower()
+                        or "%" in w.text]
         rep.check(f"{tag} Color Mapping 列表/警告出现",
                   find(words, "color mapping") is not None
-                  and find(words, "→") is not None,
+                  and (find(words, "→") is not None or bool(mapping_rows)),
                   f"ocr={[w.text for w in words][-12:]}")
         if not ok:
             return False

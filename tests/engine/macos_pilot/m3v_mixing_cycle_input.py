@@ -52,7 +52,7 @@ from mac_common import (  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m3v"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-ADD_BTN = (388, 521)
+ADD_BTN = (391, 535)
 CYCLE_TAB = (540, 105)
 THIRD_BADGE = (510, 259)
 OK_BTN = (672, 707)

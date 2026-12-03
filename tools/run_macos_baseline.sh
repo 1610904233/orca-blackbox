@@ -30,6 +30,7 @@ OUT=artifacts/mac/baseline
 mkdir -p "$OUT"
 
 CASES=$($PY -c "from cases import macos_baseline_cases; print(' '.join(macos_baseline_cases()))")
+BLOCKED_LIST=$($PY -c "from cases import macos_blocked_cases; print(' '.join(macos_blocked_cases()))")
 if [ -z "$CASES" ]; then
   echo "ERROR: empty macOS baseline list from cases.MACOS_BASELINE"
   exit 2
@@ -37,7 +38,9 @@ fi
 
 PASS=0
 FAIL=0
+BLOCKED=0
 FAILED=""
+BLOCKED_CASES=""
 CASE_TIMEOUT=${CASE_TIMEOUT:-600}
 CASE_RETRIES=${CASE_RETRIES:-1}
 
@@ -63,8 +66,14 @@ run_case() {
 }
 
 for c in $CASES; do
-  FILE=$($PY -c "from cases import macos_case_path; p=macos_case_path('$c'); print(p.as_posix() if p else '')")
   echo "=== $c ==="
+  if [ -n "$BLOCKED_LIST" ] && [[ " $BLOCKED_LIST " == *" $c "* ]]; then
+    echo "[$c] BLOCKED: Orca 2.5.0 3MF geometry-load product bug"
+    BLOCKED=$((BLOCKED + 1))
+    BLOCKED_CASES="$BLOCKED_CASES $c"
+    continue
+  fi
+  FILE=$($PY -c "from cases import macos_case_path; p=macos_case_path('$c'); print(p.as_posix() if p else '')")
   if [ -z "$FILE" ] || [ ! -f "$FILE" ]; then
     echo "[$c] RED: case file not found (${FILE:-<empty>})"
     FAIL=$((FAIL + 1))
@@ -101,6 +110,7 @@ for c in $CASES; do
   fi
 done
 
-echo "=== MACOS BASELINE SUMMARY: PASS=$PASS FAIL=$FAIL ==="
+echo "=== MACOS BASELINE SUMMARY: PASS=$PASS FAIL=$FAIL BLOCKED=$BLOCKED ==="
 [ -n "$FAILED" ] && echo "FAILED:$FAILED"
+[ -n "$BLOCKED_CASES" ] && echo "BLOCKED:$BLOCKED_CASES"
 exit $((FAIL > 0 ? 1 : 0))

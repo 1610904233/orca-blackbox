@@ -178,15 +178,18 @@ def scale_handles(driver, win):
 
 
 def paste(driver, win, x, y, text):
-    driver.click(win.rect.x + x, win.rect.y + y)
-    time.sleep(0.4)
-    pb = AppKit.NSPasteboard.generalPasteboard()
-    pb.clearContents()
-    pb.setString_forType_(text, AppKit.NSPasteboardTypeString)
-    driver.send_key("a", modifiers=("cmd",))
+    driver.set_foreground(win)
     time.sleep(0.2)
-    driver.send_key("v", modifiers=("cmd",))
-    time.sleep(0.4)
+    driver.click(win.rect.x + x, win.rect.y + y)
+    time.sleep(0.3)
+    # 2.5.0 custom spin field ignores Cmd+A/Cmd+V; clear and type.
+    for _ in range(10):
+        driver.send_key("backspace")
+    time.sleep(0.15)
+    for ch in text:
+        driver.send_key(ch)
+        time.sleep(0.05)
+    time.sleep(0.2)
     driver.send_key("return")
     time.sleep(1.2)
 
@@ -200,6 +203,30 @@ def import_stl(driver, win, rep) -> bool:
         return False
     driver.click_control(rows[0])
     return driver.open_file_dialog(win, STL)
+
+
+def move_arrow_point(driver, win):
+    """Rightmost red pixel of the Move gizmo X arrow (2.5.0 layout)."""
+    frame = driver.capture(win)
+    arr = np.frombuffer(frame.data, dtype=np.uint8).reshape(
+        frame.height, frame.width, 4)
+    b, g, r = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    mask = ((r > 150) & (g < 110) & (b < 110)).astype(np.uint8)
+    mask[:380, :] = 0
+    mask[460:, :] = 0
+    mask[:, :700] = 0
+    mask[:, 1000:] = 0
+    n, _lab, stats, cents = cv2.connectedComponentsWithStats(mask, 8)
+    best = None
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < 20:
+            continue
+        if best is None or area > best[0]:
+            best = (area, int(cents[i][0]), int(cents[i][1]))
+    if best is None:
+        return None
+    return (best[1], best[2])
 
 
 def session_move(driver, datadir, rep):
@@ -224,9 +251,10 @@ def session_move(driver, datadir, rep):
         time.sleep(1.5)
         before = numbers(driver, win, 142)
         rep.log(f"[INFO] move before={before}")
-        drag(win.rect.x + MOVE_ARROW[0], win.rect.y + MOVE_ARROW[1],
-             win.rect.x + MOVE_ARROW[0] + 35,
-             win.rect.y + MOVE_ARROW[1])
+        arrow = move_arrow_point(driver, win) or MOVE_ARROW
+        rep.log(f"[INFO] move arrow={arrow}")
+        drag(win.rect.x + arrow[0], win.rect.y + arrow[1],
+             win.rect.x + arrow[0] + 35, win.rect.y + arrow[1])
         time.sleep(1.5)
         after = numbers(driver, win, 142)
         driver.capture(win).save_png(OUT / "move_drag.png")
@@ -264,6 +292,7 @@ def session_rotate(driver, datadir, rep):
         rel = rows.get("rel") or [(921, 148), (984, 148), (1047, 148)]
         rep.log(f"[INFO] Rotate rows={rows}")
         paste(driver, win, rel[2][0], rel[2][1], "45")
+        driver.capture(win).save_png(OUT / "rotate_after.png")
         proj = datadir / "rotate.3mf"
         rep.check("s3 另存旋转项目",
                   c192.save_project(driver, win, rep, proj) and proj.exists())
