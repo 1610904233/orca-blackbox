@@ -287,6 +287,13 @@ def main() -> int:
         # the recording shows all plates complete BEFORE the export step.
         print(f"{LOG} all plates complete; waiting for the slice UI to settle")
         time.sleep(8.0)
+        # The slice notification repaints lazily (it still read 'Slicing 80%'
+        # after the settle), so switch the plate panel to the All-Plates stats
+        # view: the recording then shows all 7 plate results BEFORE the export.
+        # The thumbnail column is fixed-layout at the pinned 1920x1080.
+        print(f"{LOG} showing All-Plates stats before export")
+        winutil.msg_click_screen(490, 150, session.hwnd)
+        time.sleep(2.0)
 
         dlg = export_all_sliced(session, OUT)
         results["export all plate sliced file"] = "PASS" if dlg else "FAIL"
