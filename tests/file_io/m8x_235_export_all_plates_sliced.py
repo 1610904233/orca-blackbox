@@ -36,8 +36,9 @@ def export_all_sliced_real(session, out_path: Path):
     import ctypes
     from harness import export_util, topbar_util, winutil
     out_path.unlink(missing_ok=True)
-    winutil.force_set_foreground(session.hwnd)
-    time.sleep(0.6)
+    fg = winutil.move_to_primary_and_foreground(session.hwnd)
+    print(f"{LOG} foreground move={fg}")
+    time.sleep(1.0)
     menu = topbar_util.open_file_menu(session)
     if not menu:
         return None
