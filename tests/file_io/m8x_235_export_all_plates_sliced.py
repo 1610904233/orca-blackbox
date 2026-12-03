@@ -64,7 +64,7 @@ def export_all_sliced_real(session, out_path: Path):
             srect, len(topbar_util.menu_items(shmenu)), row_idx):
         print(f"{LOG} export click candidate y={y}")
         winutil.real_click_screen(cx, y, hold_ms=120)
-        dlg = export_util.wait_save_dialog(session.pid, timeout_s=2.5)
+        dlg = export_util.wait_save_dialog(session.pid, timeout_s=8.0)
         if not dlg:
             menus = topbar_util._enum_menu_windows(session.pid)
             if menus:
