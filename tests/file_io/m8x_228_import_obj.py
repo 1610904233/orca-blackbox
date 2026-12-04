@@ -124,10 +124,22 @@ def import_obj(session, path: Path):
 
 
 def confirm_import_dialog(session):
-    """The OBJ import path can raise a second #32770 (format parameters or an
-    error). Log it, accept the default button, and let the caller judge the
-    resulting model state."""
-    from harness import mixing_util, winutil
+    """Accept the import options dialog.
+
+    2.5.0: File→Import of a textured OBJ opens the two-step 'Import Model'
+    dialog (Color Simplification → Filament Mapping & Mixing); its Next/
+    Confirm buttons sit under a Shell_SystemDim overlay, so the shared
+    import_util hides that overlay and clicks Next→Confirm. If no 2.5.0
+    dialog shows up (2.4.2), fall back to the legacy 'Obj file Import
+    color' Append→OK path."""
+    from harness import import_util, mixing_util, winutil
+    if import_util.accept_import_dialog(session, timeout_s=8.0):
+        print(f"{LOG} 2.5.0 Import Model dialog confirmed")
+        return True
+    if import_util.find_import_dialog(session) is not None:
+        print(f"{LOG} 2.5.0 Import Model dialog present but not confirmed")
+        return False
+    # --- legacy 2.4.2 path ---
     time.sleep(2.0)
     for hwnd, pid in winutil.enum_windows():
         if pid != session.pid:

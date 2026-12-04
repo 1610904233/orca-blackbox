@@ -183,6 +183,9 @@ def import_model(session, path):
     winutil.select_all(edit)
     winutil.msg_text(edit, str(path))
     ctypes.WinDLL("user32").SendMessageW(dlg[3], 0x0111, 1, 0)  # IDOK
+    from harness import import_util
+    if import_util.accept_import_dialog(session, timeout_s=3.0):
+        print(f"{LOG} 2.5.0 Import Model dialog confirmed")
     return True
 
 

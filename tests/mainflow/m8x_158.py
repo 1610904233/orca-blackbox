@@ -87,6 +87,11 @@ def import_model(session, path):
     winutil.select_all(edit)
     winutil.msg_text(edit, str(path))
     ctypes.WinDLL("user32").SendMessageW(dlg[3], 0x0111, 1, 0)  # IDOK
+    # 2.5.0: textured imports (OBJ/GLB) open the two-step 'Import Model'
+    # dialog; the helper hides the Shell_SystemDim overlay and confirms it.
+    # For STL/3MF no dialog appears and it returns False after a short wait.
+    from harness import import_util
+    import_util.accept_import_dialog(session, timeout_s=3.0)
     return True
 
 
