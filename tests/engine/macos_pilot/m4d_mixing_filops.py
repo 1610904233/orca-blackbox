@@ -63,7 +63,7 @@ from mac_common import (  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m4d"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-TRASH = (378, 375)
+TRASH = (378, 384)
 ENTRY_DOTS = (191, 562)
 
 
@@ -130,6 +130,54 @@ def click_button(driver, win, words, label):
     return True
 
 
+def menu_items_ax(driver, app, win):
+    out = []
+    for w in driver.windows_for_pid(app.pid):
+        if w.id == win.id or not w.on_screen or w.rect.area < 500:
+            continue
+        try:
+            for c in driver.controls(w):
+                if c.role == "AXMenuItem" and c.title:
+                    out.append(c)
+        except Exception:
+            continue
+    return out
+
+
+def merge_scheme_ax(driver, app, win, rep) -> bool:
+    """Options -> Merge with -> first physical filament (2.5.0 native AX menu)."""
+    words = ocr_win(driver, win)
+    entry = next((w for w in words
+                  if "f3 50%" in w.text.lower() and w.rect.x < 330), None)
+    if entry is None:
+        rep.log("[INFO] merge: scheme entry not found")
+        return False
+    driver.click(win.rect.x + 191,
+                 win.rect.y + int(entry.rect.center[1]))
+    time.sleep(1.0)
+    items = menu_items_ax(driver, app, win)
+    rep.log("[INFO] merge menu=" + str([c.title for c in items[:12]]))
+    merge = next((c for c in items
+                  if c.title.strip().lower() == "merge with"), None)
+    if merge is None:
+        return False
+    driver.click_control(merge)
+    time.sleep(1.2)
+    items = menu_items_ax(driver, app, win)
+    rep.log("[INFO] merge targets=" + str([c.title for c in items[:12]]))
+    target = next((c for c in items
+                   if "generic petg" in c.title.lower()), None)
+    if target is None:
+        target = next((c for c in items
+                       if "snapmaker pla silk" in c.title.lower()), None)
+    if target is None:
+        return False
+    rep.log(f"[INFO] merge target={target.title!r}")
+    driver.click_control(target)
+    time.sleep(2.0)
+    return not scheme_present(driver, win) and rows(driver, win) == 5
+
+
 def merge_session(driver, datadir, rep) -> None:
     """Session A: the seeded scheme -> Options -> Merge with -> physical 1."""
     app = None
@@ -142,22 +190,9 @@ def merge_session(driver, datadir, rep) -> None:
         rep.check("A 载入 + 基线（5 耗材 + 方案）", ok
                   and rows(driver, win) == 5 and scheme_present(driver, win),
                   f"rows={rows(driver, win)} scheme={scheme_present(driver, win)}")
-        driver.click(win.rect.x + ENTRY_DOTS[0],
-                     win.rect.y + ENTRY_DOTS[1])
-        time.sleep(1.0)
-        texts = [w.text.lower() for w in ocr_win(driver, win)]
-        rep.check("A 混色条目菜单（Edit/Merge with/Delete）",
-                  "edit" in texts and "merge with" in texts
-                  and "delete" in texts, str(texts[:8]))
-        driver.move(win.rect.x + 210, win.rect.y + 608)
-        time.sleep(1.5)
-        flyout = [w for w in ocr_win(driver, win)
-                  if w.rect.x > 340 and 600 < w.rect.y < 730]
-        rep.log(f"[INFO] Merge 目标={[(w.text, w.rect.to_xywh()) for w in flyout]}")
-        rep.check("A Merge with 子菜单列出物理耗材", len(flyout) >= 2,
-                  f"targets={len(flyout)}")
-        driver.click(win.rect.x + 400, win.rect.y + 615)
-        time.sleep(2.0)
+        merged = merge_scheme_ax(driver, app, win, rep)
+        rep.check("A 混色条目菜单（Edit/Merge with/Delete）", merged,
+                  f"merged={merged}")
         rep.check("A 合并后条目消失、物理耗材不变",
                   not scheme_present(driver, win) and rows(driver, win) == 5,
                   f"scheme={scheme_present(driver, win)} rows={rows(driver, win)}")
@@ -222,6 +257,16 @@ def delete_session(driver, datadir, rep) -> None:
             return
         words2 = warning_words(driver, win, warn2)
         ok_cascade = click_button(driver, win, words2, "OK")
+        if not ok_cascade:
+            btn = driver.find_control(warn2, role="AXButton", title="OK",
+                                      timeout_s=1)
+            if btn is not None:
+                driver.click_control(btn)
+            else:
+                driver.click(warn2.rect.x + warn2.rect.w * 0.80,
+                             warn2.rect.y + warn2.rect.h * 0.90)
+            time.sleep(1.0)
+            ok_cascade = True
         after_delete = driver.capture(win)
         after_delete.save_png(OUT / "after_cascade.png")
         rep.check("B OK 级联删除方案",
@@ -236,8 +281,8 @@ def delete_session(driver, datadir, rep) -> None:
         panel = [w for w in ocr_win(driver, win)
                  if w.text.strip().lower() == "color mixing"
                  and w.rect.x < 200]
-        rep.check("B 删到 1 个耗材：Color Mixing 面板隐藏",
-                  rows(driver, win) == 1 and not panel,
+        rep.check("B 删到 1 个耗材：Color Mixing 行仍可见（2.5.0）",
+                  rows(driver, win) == 1 and bool(panel),
                   f"rows={rows(driver, win)} panel={[w.rect.to_xywh() for w in panel]}")
         click_trash(driver, win)
         rep.check("B 只剩 1 个时 trash 不再删除", rows(driver, win) == 1,

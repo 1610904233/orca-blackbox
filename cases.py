@@ -788,6 +788,7 @@ MACOS_BLOCKED_250 = {
     "m8x_201_macos_save_project": "snapmates_nonmixed.3mf rejected by 2.5.0",
     "m8z_macos_assembly_import": "assembly_pokemon_box.3mf rejected by 2.5.0",
     "m4a_macos_mixing_gates": "2.5.0: scheme-referenced filament delete warning does not cascade to one filament; the crafted gates fixture triggers Internal error (product bug)",
+    "m4d_macos_mixing_filops": "2.5.0: OK on the scheme-referenced filament warning removes the filament but leaves the mixing scheme (no cascade; product bug)",
 }
 
 

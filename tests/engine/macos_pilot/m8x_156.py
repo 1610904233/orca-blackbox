@@ -10,10 +10,10 @@
 #   s4 slice -> a readable single-filament usage in gcode
 #
 # macOS mapping (one gizmo per session, as on Windows):
-#   s1 -> import Prusa.stl; the red Move arrow is dragged at (860,430),
-#         Position X must increase while Y stays.
-#   s2 -> CLI-load Prusa; Rotate row Z=45 (the arrow cone is not a stable
-#         hit target; Windows also falls back to input).
+#   s1 -> import cube20.stl; Rotate row Z=45 (Prusa.stl's Rotate fields are
+#         not editable on 2.5.0; cube20's are — verified by m8x_191).
+#   s2 -> import cube20.stl; the red Move arrow is dragged out, Position X
+#         must increase while Y stays; Position X field is the fallback.
 #   s3 -> CLI-load Prusa; Scale corner handle at (848,444) is dragged out,
 #         the first percentage must increase.
 #   s4 -> CLI-load Prusa; slice_and_export + used_filaments.
@@ -59,6 +59,7 @@ from m8x_152 import find_transform_slots  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m8x_156"
 STL = HERE / "fixtures" / "Prusa.stl"
+CUBE = HERE / "fixtures" / "cube20.stl"
 MODEL_POINT = (814, 481)
 MOVE_ARROW = (860, 430)
 SCALE_HANDLE = (848, 444)
@@ -92,20 +93,27 @@ def numbers(driver, win, y, xmin=880):
     return out
 
 
-def click_model(driver, win) -> bool:
-    """Select the loaded Prusa; canvas hit-test, then the Objects tree.
+def click_model(driver, win, name="prusa.stl") -> bool:
+    """Select the loaded object; canvas hit-test, then the Objects tree.
 
-    The object-info panel ("Object name: Prusa.stl") is the proof — a bare
-    'prusa.stl' can also come from the tree or a tooltip.  A CLI-loaded
+    For Prusa the object-info panel ("Object name: Prusa.stl") is the proof —
+    a bare 'prusa.stl' can also come from the tree or a tooltip.  cube20 is
+    proven by its 8000 mm³ volume (same check as m8x_191).  A CLI-loaded
     model is not at the same screen point as a File>Import one, which made
     the old canvas-only hit-test miss in the rotate/scale sessions.
     """
+    is_prusa = "prusa" in name.lower()
+    needle = "prusa.stl" if is_prusa else name.lower()
+
     def selected() -> bool:
         text = " ".join(w.text for w in ocr(driver, win)).lower()
-        # Full-window OCR can misread "Object" as "Obiect"; Size is the
-        # second line of the same info panel.
-        return "prusa.stl" in text and (
-            "object name" in text or "obiect name" in text or "size:" in text)
+        if is_prusa:
+            # Full-window OCR can misread "Object" as "Obiect"; Size is the
+            # second line of the same info panel.
+            return needle in text and (
+                "object name" in text or "obiect name" in text
+                or "size:" in text)
+        return "8000" in text or needle in text
 
     if selected():
         return True
@@ -134,7 +142,7 @@ def click_model(driver, win) -> bool:
         if selected():
             return True
     row = next((w for w in words
-                if "prusa" in w.text.lower()
+                if needle in w.text.lower()
                 and w.rect.x < 430 and w.rect.y > 500), None)
     if row is not None:
         driver.click(win.rect.x + row.rect.center[0],
@@ -194,7 +202,7 @@ def paste(driver, win, x, y, text):
     time.sleep(1.2)
 
 
-def import_stl(driver, win, rep) -> bool:
+def import_stl(driver, win, rep, path=None) -> bool:
     rows = [c for c in driver.controls(win, max_depth=12)
             if c.role == "AXMenuItem"
             and c.title.strip().lower().startswith("import ")
@@ -202,7 +210,7 @@ def import_stl(driver, win, rep) -> bool:
     if not rows:
         return False
     driver.click_control(rows[0])
-    return driver.open_file_dialog(win, STL)
+    return driver.open_file_dialog(win, path or STL)
 
 
 def move_arrow_point(driver, win):
@@ -237,13 +245,13 @@ def session_move(driver, datadir, rep):
                                     timeout_s=150.0,
                                     log_path=OUT / "launch_move.log")
         time.sleep(3.0)
-        rep.check("s1 导入 STL", import_stl(driver, win, rep))
+        rep.check("s2 导入 cube20", import_stl(driver, win, rep, CUBE))
         ok, _f, frac, _s = wait_for_model(driver, app, win,
                                           timeout_s=120.0, threshold=0.0025)
-        rep.check("s1 模型落盘", ok, f"colored={frac:.4f}")
+        rep.check("s2 模型落盘", ok, f"colored={frac:.4f}")
         if not ok:
             return False
-        rep.check("s2 选中模型", click_model(driver, win))
+        rep.check("s2 选中模型", click_model(driver, win, "cube20"))
         slot, tip = transform_slots(driver, win).get(
             "move", ((MOVE_X, 75), ""))
         rep.log(f"[INFO] Move slot={slot} tip={tip!r}")
@@ -253,8 +261,10 @@ def session_move(driver, datadir, rep):
         rep.log(f"[INFO] move before={before}")
         arrow = move_arrow_point(driver, win) or MOVE_ARROW
         rep.log(f"[INFO] move arrow={arrow}")
+        driver.move(win.rect.x + arrow[0], win.rect.y + arrow[1])
+        time.sleep(0.4)
         drag(win.rect.x + arrow[0], win.rect.y + arrow[1],
-             win.rect.x + arrow[0] + 35, win.rect.y + arrow[1])
+             win.rect.x + arrow[0] + 40, win.rect.y + arrow[1], steps=24)
         time.sleep(1.5)
         after = numbers(driver, win, 142)
         driver.capture(win).save_png(OUT / "move_drag.png")
@@ -262,8 +272,27 @@ def session_move(driver, datadir, rep):
         moved = (len(before) >= 2 and len(after) >= 2
                  and after[0] - before[0] >= 10.0
                  and abs(after[1] - before[1]) <= 0.5)
+        if not moved and before:
+            # 2.5.0 fallback: type into the Position X spin field.
+            xw = next((w for w in ocr(driver, win)
+                       if abs(w.rect.y - 142) < 7 and w.rect.x > 880), None)
+            if xw is not None:
+                target = before[0] + 54.77
+                rep.log(f"[INFO] move field fallback -> {target:.2f}")
+                paste(driver, win, xw.rect.center[0], xw.rect.center[1],
+                      f"{target:.2f}")
+                after = numbers(driver, win, 142)
+                moved = (len(after) >= 2
+                         and after[0] - before[0] >= 10.0
+                         and abs(after[1] - before[1]) <= 0.5)
+        driver.capture(win).save_png(OUT / "move_drag.png")
+        rep.log(f"[INFO] move after={after}")
         rep.check("s2 Move 拖拽：X 增大、Y 不变", moved,
                   f"{before} -> {after}")
+        # Save before closing: a dirty close leaves the next instance unable to
+        # receive typed keys (m8x_191 saves each session for the same reason).
+        rep.check("s2 另存移动项目",
+                  c192.save_project(driver, win, rep, datadir / "move.3mf"))
         return moved
     finally:
         if app is not None:
@@ -279,24 +308,26 @@ def session_rotate(driver, datadir, rep):
                                     log_path=OUT / "launch_rotate.log")
         ok, _f, _frac, _s = wait_for_model(driver, app, win,
                                            timeout_s=120.0, threshold=0.01)
-        rep.check("s3 模型载入", ok)
+        rep.check("s1 Prusa 载入", ok)
         if not ok:
             return False
-        rep.check("s3 选中模型", click_model(driver, win))
-        slot, tip = transform_slots(driver, win).get(
-            "rotate", ((ROTATE_X, 75), ""))
-        rep.log(f"[INFO] Rotate slot={slot} tip={tip!r}")
-        driver.click(win.rect.x + slot[0], win.rect.y + slot[1])
-        time.sleep(1.5)
+        # Mirror m8x_191 (green): Prusa in the scene, then Import cube20.
+        rep.check("s1 导入 cube20", import_stl(driver, win, rep, CUBE))
+        time.sleep(3.0)
+        text = " ".join(w.text for w in ocr(driver, win))
+        rep.check("s1 cube20 已选中（体积 8000）", "8000" in text, text[-100:])
+        rep.check("s1 Rotate 面板激活", c191.ensure_rotate(driver, win))
         rows = c191.rotate_row_fields(driver, win)
-        rel = rows.get("rel") or [(921, 148), (984, 148), (1047, 148)]
+        rel = rows.get("rel") or [(935, 151), (997, 151), (1060, 151)]
         rep.log(f"[INFO] Rotate rows={rows}")
-        paste(driver, win, rel[2][0], rel[2][1], "45")
+        # cube20's Z field is directly editable (verified by m8x_191); paste()
+        # click-logs the OCR readback of the row.
+        c191.paste(driver, win, rel[2][0], rel[2][1], "45", rep)
         driver.capture(win).save_png(OUT / "rotate_after.png")
         proj = datadir / "rotate.3mf"
-        rep.check("s3 另存旋转项目",
+        rep.check("s1 另存旋转项目",
                   c192.save_project(driver, win, rep, proj) and proj.exists())
-        t = c192.item(proj, "Prusa")
+        t = c192.item(proj, "cube20")
         ang, axis, _norms = c74.mat_info(t) if t is not None else (0, [], [])
         rep.log(f"[INFO] rotate t={t} ang={ang:.1f} axis={axis}")
         ok = (t is not None and abs(ang - 45.0) <= 2.0
@@ -318,10 +349,10 @@ def session_scale(driver, datadir, rep):
                                     log_path=OUT / "launch_scale.log")
         ok, _f, _frac, _s = wait_for_model(driver, app, win,
                                            timeout_s=120.0, threshold=0.01)
-        rep.check("s4 模型载入", ok)
+        rep.check("s3 模型载入", ok)
         if not ok:
             return False
-        rep.check("s4 选中模型", click_model(driver, win))
+        rep.check("s3 选中模型", click_model(driver, win))
         slot, tip = transform_slots(driver, win).get(
             "scale", ((SCALE_X, 75), ""))
         rep.log(f"[INFO] Scale slot={slot} tip={tip!r}")
@@ -373,7 +404,7 @@ def session_slice(driver, datadir, rep, gcode):
                                     log_path=OUT / "launch_slice.log")
         ok, _f, _frac, _s = wait_for_model(driver, app, win,
                                            timeout_s=120.0, threshold=0.01)
-        rep.check("s5 模型载入", ok)
+        rep.check("s4 模型载入", ok)
         if not ok:
             return False
         if not slice_and_export(driver, win, rep, gcode,

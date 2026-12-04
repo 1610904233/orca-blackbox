@@ -34,6 +34,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
 import time
@@ -255,21 +256,32 @@ def select_slot2_preset(driver, win, rep, type_name: str,
         words = ocr_window(driver, win)
     for idx, extra in enumerate((type_name,) + tuple(also)):
         needle = f"generic {extra}".lower()
+
+        def norm(text: str) -> str:
+            # 2.5.0 draws checkboxes that OCR merges into the label
+            # ("• Generic PETG"); strip leading glyphs before matching.
+            return re.sub(r"^[^A-Za-z]+", "", text).strip().lower()
+
         target = next((w for w in words
-                       if w.text.strip().lower() == needle), None)
+                       if norm(w.text) == needle and w.rect.x > 220), None)
         if target is None:
-            target = next((w for w in words
-                           if needle in w.text.lower()), None)
+            target = next((w for w in words if norm(w.text) == needle), None)
+        if target is None:
+            # Restrict to the dialog body (x>220): the main window's side
+            # panel also lists "- Generic PETG" and used to win the match.
+            cands = [w for w in words
+                     if needle in norm(w.text) and w.rect.x > 220]
+            target = min(cands, key=lambda w: len(w.text)) if cands else None
         if target is None:
             rep.log(f"[INFO] dialog preset words="
                     f"{[(w.text, w.rect.to_xywh()) for w in words if w.rect.x > 150 and w.rect.y < 700][:30]}")
             return f"no {needle} entry"
         rep.log(f"[INFO] tick {target.text!r} @ {target.rect.to_xywh()}")
-        # First type: the checkbox sits just left of the OCR box (m8d-proven).
-        # Extra types: click the label centre — the glyph offset differs
-        # between grid columns (m8c's second tick missed it at x-12).
-        cx = target.rect.x - 12 if idx == 0 else target.rect.center[0]
-        driver.click(win.rect.x + cx, win.rect.y + target.rect.center[1])
+        # 2.5.0: click the label centre.  The checkbox glyph is merged into
+        # the OCR box inconsistently (the old x-12 hit missed Generic PLA
+        # entirely after Clear all), while label clicks toggle reliably.
+        driver.click(win.rect.x + target.rect.center[0],
+                     win.rect.y + target.rect.center[1])
         time.sleep(0.9)
         words = ocr_window(driver, win)
     confirm = next((w for w in words if w.text.strip().lower() == "confirm"),
@@ -279,6 +291,35 @@ def select_slot2_preset(driver, win, rep, type_name: str,
     driver.click(win.rect.x + confirm.rect.center[0],
                  win.rect.y + confirm.rect.center[1])
     time.sleep(2.5)
+    # Guard: a missed tick leaves the dialog open with
+    # "At least one filament must be selected."  Stay in the dialog, tick the
+    # first type at the checkbox-glyph position, and confirm again.
+    words = ocr_window(driver, win)
+    text = " ".join(w.text for w in words).lower()
+    if "at least one filament" in text:
+        no = next((w for w in words if w.text.strip().lower() == "no"), None)
+        rep.log("[INFO] empty selection prompt; retrying glyph tick")
+        if no is not None:
+            driver.click(win.rect.x + no.rect.center[0],
+                         win.rect.y + no.rect.center[1])
+            time.sleep(1.0)
+        words = ocr_window(driver, win)
+        needle = f"generic {type_name}".lower()
+        target = next((w for w in words
+                       if re.sub(r"^[^A-Za-z]+", "", w.text).strip().lower()
+                       == needle and w.rect.x > 220), None)
+        if target is not None:
+            driver.click(win.rect.x + target.rect.x - 12,
+                         win.rect.y + target.rect.center[1])
+            time.sleep(0.9)
+        words = ocr_window(driver, win)
+        confirm = next((w for w in words
+                        if w.text.strip().lower() == "confirm"), None)
+        if confirm is not None:
+            driver.click(win.rect.x + confirm.rect.center[0],
+                         win.rect.y + confirm.rect.center[1])
+            time.sleep(2.5)
+    driver.capture(win).save_png(OUT / f"after_confirm_{type_name}.png")
     return read_slot2(driver, win)
 
 

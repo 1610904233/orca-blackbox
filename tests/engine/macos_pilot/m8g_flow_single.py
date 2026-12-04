@@ -57,8 +57,9 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
         sys.path.insert(0, path)
 
 from harness.platform.factory import get_driver  # noqa: E402
+from harness import macos_video  # noqa: E402
 from mac_common import (  # noqa: E402
-    ARTIFACTS, Reporter, close_app, launch_and_focus, slice_and_export,
+    ARTIFACTS, Reporter, launch_and_focus, slice_and_export,
 )
 import m7b_new_project as m7b  # noqa: E402
 import m8f_nozzle_flow as c8f  # noqa: E402
@@ -422,10 +423,17 @@ def run_session(driver, datadir: Path, work: Path, flow: str, gcode: Path,
         return gcode
     finally:
         if app is not None:
+            # Quit directly.  Closing a dirty window raises Orca's save
+            # prompt; after that close path the next app session ignores
+            # synthetic drag-and-drop (probed 2026-12-04: import+SIGTERM is
+            # fine, import+window-close breaks the next dialog).  m8g checks
+            # gcode content, not graceful shutdown.
             try:
-                close_app(driver, app, win)
+                app.terminate()
+                time.sleep(1.0)
             except Exception:
                 pass
+            macos_video.stop("session_end")
 
 
 def compare(a: Path, b: Path):

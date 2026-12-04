@@ -250,10 +250,68 @@ def launch_and_focus(driver, datadir: Path, model: Path | None = None,
     return app, win
 
 
-def close_app(driver, app, win) -> bool:
-    """Close the window, wait, then terminate; returns True when gone."""
+def _discard_save_prompt(driver, app, win, timeout_s: float = 10.0) -> bool:
+    """Answer a close-time 'save before continuing?' prompt with No.
+
+    A dirty project raises that modal when the window closes.  Leaving it up
+    until the 15 s SIGTERM fallback corrupts synthetic keyboard/drag delivery
+    in later sessions (observed twice on 2.5.0), so discard explicitly and let
+    the app quit normally.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for w in driver.windows_for_pid(app.pid):
+            if not w.on_screen or w.id == win.id or w.layer == 0:
+                continue
+            if "save" not in (w.title or "").lower():
+                continue
+            try:
+                # capture(w) returns a blank surface for this native dialog;
+                # a screen crop is OCR-readable.
+                words = recognize_text(
+                    driver.capture_screen().crop(w.rect), timeout_s=10)
+            except Exception:
+                continue
+            no = next((x for x in words
+                       if x.text.strip().lower() in
+                       ("no", "discard", "don't save", "dont save")), None)
+            if no is not None:
+                driver.click(w.rect.x + no.rect.center[0],
+                             w.rect.y + no.rect.center[1])
+                return True
+        if not app.alive():
+            return False
+        time.sleep(0.5)
+    return False
+
+
+def _window_dirty(driver, app, win) -> bool:
+    """True when the main window title carries Orca's unsaved '*' marker."""
     try:
-        driver.close_window(win)
+        for w in driver.windows_for_pid(app.pid):
+            if w.id == win.id:
+                return (w.title or "").lstrip().startswith("*")
+    except Exception:
+        pass
+    return False
+
+
+def close_app(driver, app, win) -> bool:
+    """Close the window, wait, then terminate; returns True when gone.
+
+    A dirty project is terminated directly: on 2.5.0, closing a dirty window
+    raises the native save prompt and that close path leaves the *next* app
+    session unable to receive synthetic drags (probed 2026-12-04: terminating
+    a dirty session is fine, closing it is not; saving first only helps while
+    the save actually clears the '*' title marker).  Clean projects still get
+    the normal graceful close.
+    """
+    try:
+        if _window_dirty(driver, app, win):
+            app.terminate()
+        else:
+            driver.close_window(win)
+            _discard_save_prompt(driver, app, win)
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline and app.alive():
             time.sleep(0.3)

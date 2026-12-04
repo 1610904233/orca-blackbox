@@ -56,7 +56,7 @@ from m8b_official_color import drag  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m7t89"
 MODEL_POINT = (814, 396)
-ROTATE_X = 772
+ROTATE_X = 780
 PAINT_ICON = (996, 90)
 PAINT_CHIP2 = (977, 145)       # palette tile for filament 2 (teal)
 PAINT_CIRCLE = (925, 260)      # brush tool; triangle only selects faces
@@ -335,9 +335,12 @@ def main() -> int:
                      win.rect.y + MODEL_POINT[1])
         time.sleep(1.0)
 
-        driver.click(win.rect.x + ROTATE_X, win.rect.y + 90)
+        driver.click(win.rect.x + ROTATE_X, win.rect.y + 75)
         time.sleep(1.8)
-        paste(driver, win, 1047, 148, "45", rep)
+        import m8x_191 as c191
+        rows = c191.rotate_row_fields(driver, win)
+        rel = rows.get("rel") or [(935, 151), (997, 151), (1061, 151)]
+        paste(driver, win, rel[2][0], rel[2][1], "45", rep)
         driver.capture(win).save_png(OUT / "rotated.png")
         rep.check("另存旋转后项目", c192.save_project(driver, win, rep, proj)
                   and proj.exists())

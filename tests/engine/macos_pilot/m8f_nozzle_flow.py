@@ -115,29 +115,50 @@ def confirm_grouping(driver, app, win, rep) -> bool:
                 return next((x for x in ws2
                              if x.text.strip().upper() == "PLA"), None)
 
-            # The header text is not a drop target; the column body starts
-            # below it.  The old drop at the header y left the chip in the
-            # Standard column (measured 2026-11-26).
-            # The custom dialog does not accept synthetic drag-and-drop.
-            # It has a transfer arrow between the two columns; select the
-            # chip, click that button, then verify the chip moved right.
-            driver.click(win.rect.x + pla.rect.center[0],
-                         win.rect.y + pla.rect.y - 15)
-            time.sleep(0.5)
+            # 2.5.0: the dialog dropped the transfer arrow and uses native
+            # drag & drop ("Tip: Drag and drop filaments ...").  Drag the chip
+            # into the High Flow column body; dropping on the header (the old
+            # target) leaves it in the Standard column.
+            # Native NSDragging only starts in a key window.  A fresh app
+            # session leaves this dialog non-key (grey traffic lights), so
+            # activate the app, click the dialog title bar, then the chip.
+            driver.set_foreground(win)
+            time.sleep(0.3)
+            driver.click(w.rect.x + 300, w.rect.y + 8)
+            time.sleep(0.4)
+            sx, sy = pla.rect.center
+            driver.click(win.rect.x + sx, win.rect.y + sy)
+            time.sleep(0.4)
             moved = False
             pla2 = None
-            for ax, ay in ((hf.rect.x - 50, hf.rect.y + 90),
-                           (hf.rect.x - 30, hf.rect.bottom + 70),
-                           (hf.rect.x - 60, hf.rect.bottom + 80)):
-                rep.log(f"[INFO] click transfer button @({ax},{ay})")
-                driver.click(win.rect.x + ax, win.rect.y + ay)
-                time.sleep(0.9)
+            for tx, ty in ((hf.rect.center[0], hf.rect.y + 90),
+                           (hf.rect.center[0], hf.rect.y + 130),
+                           (hf.rect.center[0] - 40, hf.rect.y + 90)):
+                rep.log(f"[INFO] drag PLA -> ({tx},{ty})")
+                drag(win.rect.x + sx, win.rect.y + sy,
+                     win.rect.x + tx, win.rect.y + ty, steps=24)
+                time.sleep(1.2)
                 pla2 = chip()
                 moved = pla2 is not None and pla2.rect.x > hf.rect.x
-                rep.log(f"[INFO] PLA chip after transfer="
+                rep.log(f"[INFO] PLA chip after drag="
                         f"{pla2.rect.to_xywh() if pla2 else None} moved={moved}")
                 if moved:
                     break
+            if not moved:
+                # Legacy fallback: select the chip, click a transfer button.
+                for ax, ay in ((hf.rect.x - 50, hf.rect.y + 90),
+                               (hf.rect.x - 30, hf.rect.bottom + 70),
+                               (hf.rect.x - 60, hf.rect.bottom + 80)):
+                    rep.log(f"[INFO] click transfer button @({ax},{ay})")
+                    driver.click(win.rect.x + ax, win.rect.y + ay)
+                    time.sleep(0.9)
+                    pla2 = chip()
+                    moved = pla2 is not None and pla2.rect.x > hf.rect.x
+                    rep.log(f"[INFO] PLA chip after transfer="
+                            f"{pla2.rect.to_xywh() if pla2 else None} "
+                            f"moved={moved}")
+                    if moved:
+                        break
             rep.check("High Flow 分组（PLA -> High Flow Nozzle）", moved,
                       f"chip={pla2.rect.to_xywh() if pla2 else None}")
         if confirm is not None:
@@ -171,11 +192,24 @@ def prepare_tab(driver, win) -> bool:
     tab = next((w for w in ws if w.text.strip().lower() == "prepare"
                 and w.rect.y < 70), None)
     if tab is None:
-        return False
-    driver.click(win.rect.x + tab.rect.center[0],
-                 win.rect.y + tab.rect.center[1])
-    time.sleep(1.2)
-    return True
+        # Transient OCR miss (seen in m8f/m8g): fall back to the fixed nav
+        # tab, then verify via the Prepare sidebar labels.
+        tab = next((w for w in ws if "prepare" in w.text.strip().lower()), None)
+    if tab is not None:
+        driver.click(win.rect.x + tab.rect.center[0],
+                     win.rect.y + tab.rect.center[1])
+        time.sleep(1.2)
+        return True
+    driver.capture(win).save_png(OUT / "prepare_missing.png")
+    with open(OUT / "prepare_missing_words.txt", "w") as fh:
+        fh.write("\n".join(f"{w.text!r} {w.rect.to_xywh()}" for w in ws))
+    driver.click(win.rect.x + 85, win.rect.y + 45)
+    time.sleep(1.5)
+    ws2 = ocr(driver, win)
+    return any(w.rect.x < 430 and w.rect.y > 350
+               and w.text.strip().lower() in ("quality", "strength",
+                                              "filament", "process")
+               for w in ws2)
 
 
 def click_word(driver, win, word):
