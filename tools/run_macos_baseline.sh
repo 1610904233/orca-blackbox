@@ -68,7 +68,8 @@ run_case() {
 for c in $CASES; do
   echo "=== $c ==="
   if [ -n "$BLOCKED_LIST" ] && [[ " $BLOCKED_LIST " == *" $c "* ]]; then
-    echo "[$c] BLOCKED: Orca 2.5.0 3MF geometry-load product bug"
+    REASON=$($PY -c "from cases import MACOS_BLOCKED_250 as B; print(B.get('$c', 'known Orca 2.5.0 product bug'))")
+    echo "[$c] BLOCKED: $REASON"
     BLOCKED=$((BLOCKED + 1))
     BLOCKED_CASES="$BLOCKED_CASES $c"
     continue

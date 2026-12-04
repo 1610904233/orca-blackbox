@@ -56,11 +56,12 @@ def _vp_colored(frame) -> float:
     return float((spread[y0:y1, x0:x1] > 24).mean())
 
 
-def _add_cube(driver, app, win) -> bool:
-    """Bed right-click -> Add Primitive -> exact Cube primitive.
+def _add_cube(driver, app, win, primitive: str = "Cube") -> bool:
+    """Bed right-click -> Add Primitive -> exact primitive.
 
     2.5.0 exposes the submenu items in AX before the submenu is opened, so a
-    direct AXPress on Cube can hit a detached item; open Add Primitive first.
+    direct AXPress on the primitive can hit a detached item; open Add
+    Primitive first and press the visible item by its rect.
     """
     def menu_item(title, exact=True):
         for w in driver.windows_for_pid(app.pid):
@@ -100,10 +101,10 @@ def _add_cube(driver, app, win) -> bool:
         print(f"[m7b] click Add Primitive @{pt}")
         press(parent)
         time.sleep(0.9)
-        cube = menu_item("cube")
-        if cube is not None:
-            print("[m7b] click Cube")
-            press(cube)
+        target = menu_item(primitive.lower())
+        if target is not None:
+            print(f"[m7b] click {primitive}")
+            press(target)
             time.sleep(2.0)
             return True
         words = recognize_text(driver.capture(win))
@@ -112,9 +113,9 @@ def _add_cube(driver, app, win) -> bool:
             driver.click(win.rect.x + add.rect.center[0],
                          win.rect.y + add.rect.center[1])
             time.sleep(0.9)
-            cube = menu_item("cube")
-            if cube is not None:
-                press(cube)
+            target = menu_item(primitive.lower())
+            if target is not None:
+                press(target)
                 time.sleep(2.0)
                 return True
         driver.send_key("escape")

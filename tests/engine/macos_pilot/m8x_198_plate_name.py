@@ -9,9 +9,10 @@
 #   C) a 100-char name is accepted and saved with length 100
 #
 # macOS mapping:
-#   entry     -> plate rail "Customize current plate" at (1070,300)
-#   dialog    -> "Plate Settings": one AXTextField (Plate name); OK/Cancel are
-#                custom-drawn, so OK is clicked via OCR.
+#   entry     -> Plates tree: right-click the Plate 1 row -> "Edit Plate Name"
+#                (2.5.0 dropped the plate rail / "Plate Settings" dialog)
+#   dialog    -> "Edit Plate Name": one native text field; OK/Cancel are
+#                drawn, so OK is located by OCR (Cancel/relative fallback)
 #   readback  -> Metadata/model_settings.config plater_name values.
 #
 # Artifacts: artifacts/mac/pilot/m8x_198/{report.log,result.json,work/*.3mf}.
@@ -35,7 +36,6 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
 import ApplicationServices as AS  # noqa: E402
 import AppKit  # noqa: E402
 
-from harness.platform.base import Rect  # noqa: E402
 from harness.platform.factory import get_driver  # noqa: E402
 from harness.platform.macos_ocr import recognize_text  # noqa: E402
 from mac_common import (  # noqa: E402
@@ -46,7 +46,6 @@ import m8x_202_save_as as c202  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m8x_198"
 DEFAULT_MODEL = HERE / "fixtures" / "snapmates_nonmixed.3mf"
-CUSTOMIZE_XY = (1070, 300)
 
 
 def _copy(elem, attr):
@@ -59,47 +58,58 @@ def _role(elem):
     return value if isinstance(value, str) else ""
 
 
-def walk(root, max_depth=12):
-    stack = [(root, 0)]
-    seen = set()
-    keep = [root]
-    while stack:
-        elem, depth = stack.pop()
-        key = id(elem)
-        if key in seen:
-            continue
-        seen.add(key)
-        yield elem, depth
-        if depth >= max_depth:
-            continue
-        children = _copy(elem, AS.kAXChildrenAttribute)
-        if children:
-            keep.extend(children)
-            for child in reversed(list(children)):
-                stack.append((child, depth + 1))
+_ROW_Y = None
 
 
-def window_by_title(driver, app, needle, timeout_s=6.0):
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        for w in driver.windows_for_pid(app.pid):
-            if w.on_screen and needle.lower() in (w.title or "").lower():
-                if w.handle is None:
-                    driver._attach_ax_window(w)
-                return w
-        time.sleep(0.3)
+def _plate_row(driver, win):
+    """Locate the Plate 1 name control in the Plates tree (window-relative).
+
+    OCR only supplies the row height; the click point is the centre of the
+    nearest AX name control (the row's left text starts outside the editable
+    area).  Closest-wins also keeps the search box (about 30 px above) from
+    stealing the click when the name is blank.
+    """
+    global _ROW_Y
+    words = recognize_text(driver.capture(win), timeout_s=20)
+    row = next((w for w in words
+                if "plate 1" in w.text.lower()
+                and w.rect.x < 430 and w.rect.y > 500), None)
+    if row is not None:
+        _ROW_Y = row.rect.center[1]
+    target = None if _ROW_Y is None else win.rect.y + _ROW_Y
+    best = None
+    for c in driver.controls(win, max_depth=14):
+        if (c.role not in ("AXTextField", "AXStaticText")
+                or c.rect is None or c.rect.w < 100 or c.rect.x > 700):
+            continue
+        # The search box sits above the tree (window-rel y≈592); the plate
+        # name row starts at y≈614.  Never consider the search field.
+        if c.rect.center[1] - win.rect.y < 603:
+            continue
+        value = c.value
+        # wx custom-rendered controls share the row rect with the real name
+        # field; never let them win a distance tie.
+        textish = isinstance(value, str) and not value.startswith("<wx")
+        if target is not None:
+            distance = abs(c.rect.center[1] - target)
+            if distance > 60:
+                continue
+            score = (0 if textish else 1, distance)
+        else:
+            score = ((0, 0) if textish and isinstance(value, str)
+                     and value.strip() else (1, 0 if textish else 1))
+        if best is None or score < best[0]:
+            best = (score, c)
+    if best is not None:
+        c = best[1]
+        _ROW_Y = c.rect.center[1] - win.rect.y
+        return (c.rect.center[0] - win.rect.x,
+                c.rect.center[1] - win.rect.y)
+    if row is not None:
+        return (row.rect.x + 40, row.rect.center[1])
+    if _ROW_Y is not None:
+        return (80, _ROW_Y)
     return None
-
-
-def open_plate_settings(driver, win, app):
-    driver.click(win.rect.x + CUSTOMIZE_XY[0],
-                 win.rect.y + CUSTOMIZE_XY[1])
-    return window_by_title(driver, app, "Plate Settings")
-
-
-def name_field(dlg):
-    return next((e for e, _d in walk(dlg.handle)
-                 if _role(e) == "AXTextField"), None)
 
 
 def _paste(driver, text: str) -> None:
@@ -114,49 +124,91 @@ def _paste(driver, text: str) -> None:
         pb.setString_forType_(old, AppKit.NSPasteboardTypeString)
 
 
-def _field_text(driver, dlg) -> str:
-    words = recognize_text(driver.capture_screen().crop(dlg.rect))
-    return " ".join(w.text for w in words
-                    if w.rect.x > 300 and 55 <= w.rect.y <= 100).strip()
+def _dialog_by_title(driver, app, needle, timeout_s=6.0):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for w in driver.windows_for_pid(app.pid):
+            if w.on_screen and needle in (w.title or "").lower():
+                return w
+        time.sleep(0.3)
+    return None
+
+
+def _dialog_word(driver, dlg, label, timeout_s=10):
+    try:
+        words = recognize_text(driver.capture_screen().crop(dlg.rect),
+                               timeout_s=timeout_s)
+    except Exception:
+        return None
+    return next((w for w in words
+                 if w.text.strip().lower() == label.lower()), None)
 
 
 def rename(driver, win, app, value):
-    """Open Plate Settings, replace the name with real input, press OK.
+    """Edit the plate name through the row's "Edit Plate Name" dialog.
 
-    The name control has no AX rect and AXSetValue disables OK (no change
-    event), so: click the title bar, click the field twice, Cmd+A/Backspace,
-    paste, then AXPress the first AXButton (OK).
+    2.5.0 dropped the separate Plate Settings dialog.  The plate row's
+    context menu exposes "Edit Plate Name", which opens a native dialog with
+    a "Plate name" field and OK/Cancel buttons.
     """
-    dlg = open_plate_settings(driver, win, app)
+    pos = _plate_row(driver, win)
+    if pos is None:
+        return None, False
+    driver.set_foreground(win)
+    time.sleep(0.3)
+    x = win.rect.x + pos[0]
+    y = win.rect.y + pos[1]
+    app_el = AS.AXUIElementCreateApplication(app.pid)
+    driver.click(x, y, button="right")
+    time.sleep(1.0)
+    words = recognize_text(driver.capture_screen(), timeout_s=20)
+    item = next((w for w in words
+                 if "edit plate name" in w.text.lower()), None)
+    if item is None:
+        return None, False
+    driver.click(item.rect.center[0], item.rect.center[1])
+    dlg = _dialog_by_title(driver, app, "edit plate name")
     if dlg is None:
         return None, False
-    driver.click(dlg.rect.x + 325, dlg.rect.y + 10)
-    time.sleep(0.3)
-    for _ in range(2):
-        driver.click(dlg.rect.x + 500, dlg.rect.y + 77)
-        time.sleep(0.3)
+    focused = _copy(app_el, AS.kAXFocusedUIElementAttribute)
+    if focused is None or _role(focused) != "AXTextField":
+        # Click the name field inside the dialog (label + value row).
+        field = _dialog_word(driver, dlg, "plate name")
+        if field is None:
+            return None, False
+        driver.click(dlg.rect.x + field.rect.x + 150,
+                     dlg.rect.y + field.rect.center[1])
+        time.sleep(0.5)
+        focused = _copy(app_el, AS.kAXFocusedUIElementAttribute)
+    if focused is None or _role(focused) != "AXTextField":
+        return None, False
     driver.send_key("a", modifiers=("cmd",))
     time.sleep(0.2)
     driver.send_key("delete")
     time.sleep(0.3)
     _paste(driver, value)
-    readback = _field_text(driver, dlg)
-
-    closed = False
-    buttons = [e for e, _d in walk(dlg.handle) if _role(e) == "AXButton"]
-    if buttons:
-        # Button 0 is OK on this dialog (OK text disappears from OCR while the
-        # field editor is active, but the button stays enabled).
-        AS.AXUIElementPerformAction(buttons[0], AS.kAXPressAction)
-        time.sleep(1.2)
-        closed = window_by_title(driver, app, "Plate Settings",
-                                 timeout_s=1.0) is None
-    if not closed:
-        # Last resort: OCR the OK label.
-        click_ok(driver, dlg)
-        time.sleep(1.0)
-        closed = window_by_title(driver, app, "Plate Settings",
-                                 timeout_s=1.0) is None
+    readback = _copy(focused, AS.kAXValueAttribute)
+    readback = str(readback) if readback is not None else None
+    # The dialog can resize while a long name is typed; refresh its rect
+    # before locating the OK button.
+    dlg = _dialog_by_title(driver, app, "edit plate name", timeout_s=2.0) or dlg
+    ok = _dialog_word(driver, dlg, "ok")
+    if ok is not None:
+        driver.click(dlg.rect.x + ok.rect.center[0],
+                     dlg.rect.y + ok.rect.center[1])
+    else:
+        # OCR sometimes misses the small green OK; it sits ~110px left of
+        # Cancel (or at the dialog's 40%/84% point).
+        cancel = _dialog_word(driver, dlg, "cancel")
+        if cancel is not None:
+            driver.click(dlg.rect.x + cancel.rect.center[0] - 110,
+                         dlg.rect.y + cancel.rect.center[1])
+        else:
+            driver.click(dlg.rect.x + int(dlg.rect.w * 0.40),
+                         dlg.rect.y + int(dlg.rect.h * 0.84))
+    time.sleep(1.2)
+    closed = _dialog_by_title(driver, app, "edit plate name",
+                              timeout_s=1.0) is None
     return readback, closed
 
 
@@ -202,16 +254,10 @@ def main() -> int:
                   f"blockers={app.extra.get('blockers')}")
         time.sleep(3.0)
 
-        driver.move(win.rect.x + CUSTOMIZE_XY[0],
-                    win.rect.y + CUSTOMIZE_XY[1])
-        time.sleep(1.2)
-        tip = " ".join(w.text for w in recognize_text(
-            driver.capture_screen(),
-            Rect(win.rect.x + CUSTOMIZE_XY[0] + 5,
-                 win.rect.y + CUSTOMIZE_XY[1] - 45, 300, 100)))
-        rep.log(f"[INFO] rail tooltip={tip!r}")
-        rep.check("盘设置按钮（Customize current plate）",
-                  "current plate" in tip.lower(), f"tip={tip!r}")
+        row = _plate_row(driver, win)
+        rep.log(f"[INFO] plate row={row}")
+        rep.check("盘设置入口（Plate 1 行双击可编辑）",
+                  row is not None, f"row={row}")
 
         # ---- A) all spaces accepted, dialog closes --------------------
         readback_a, closed_a = rename(driver, win, app, "   ")

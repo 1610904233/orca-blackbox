@@ -59,11 +59,14 @@ import mac_3mf  # noqa: E402
 OUT = ARTIFACTS / "pilot" / "m8z"
 DEFAULT_MODEL = HERE / "fixtures" / "assembly_pokemon_box.3mf"
 
-# The Assembly View slot sits at x≈1470 on the Prepare toolbar; the default
-# 1200pt frame clips it, so the case requests a 1512pt window explicitly.
+# The Assembly View slot sits at the far right of the Prepare toolbar; the
+# default 1200pt frame clips it, so the case requests a 1512pt window
+# explicitly.  2.5.0 moved the icon down/left to (1460,88) — probed
+# 2026-12-04: tooltip 'Assembly View', Section View / Explosion Ratio /
+# Selection Mode all appear after the click.
 WINDOW_FRAME = "180; 40; 1512; 982; 0"
 OBJECTS_TAB = (152, 520)        # fallback when OCR misses the tab label
-ASSEMBLY_VIEW_XY = (1470, 70)   # calibrated at 1512pt width
+ASSEMBLY_VIEW_XY = (1460, 88)   # calibrated at 1512pt width
 COLORED_GATE = 0.03             # measured 0.0586 after load
 VIEW_DIFF_GATE = 0.05           # measured 0.348 after switching
 

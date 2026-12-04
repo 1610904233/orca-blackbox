@@ -773,27 +773,22 @@ for _name, _meta in MACOS_BASELINE.items():
     _meta.setdefault("platforms", ("macos",))
     _meta.setdefault("group", "engine")
 
-# Orca 2.5.0 product blocker (Windows-side confirmed, reproduced on macOS):
-# snapmates_nonmixed.3mf and assembly_pokemon_box.3mf are rejected with
-# "The file does not contain any geometry data." / a load error and leave an
-# empty bed.  These cases are skipped and reported as BLOCKED instead of
-# being adapted around a software bug.
+# Orca 2.5.0 product blockers (reproduced on macOS; no compatibility code):
+# - File > Save Project / Cmd+S clears the unsaved marker but does not
+#   rewrite the project file (Save Project as... does write).
+# - Deleting a scheme-referenced filament does not cascade to the one-filament
+#   state; the mixing scheme stays behind (m4a's crafted fixture additionally
+#   hits an Internal error).
 MACOS_BLOCKED_250 = {
-    "m3r_macos_mixing_progress": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8a_macos_fit_view": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8x_186_macos_add_plate": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8x_198_macos_plate_name": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8x_202_macos_save_as": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8x_200_macos_open_project": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8x_201_macos_save_project": "snapmates_nonmixed.3mf rejected by 2.5.0",
-    "m8z_macos_assembly_import": "assembly_pokemon_box.3mf rejected by 2.5.0",
+    "m8x_202_macos_save_as": "2.5.0: plain Save Project after Save As B clears the dirty marker but does not rewrite B (Save As works)",
+    "m8x_201_macos_save_project": "2.5.0: File > Save Project / Cmd+S clears the unsaved marker but does not rewrite the project file (Save As works)",
     "m4a_macos_mixing_gates": "2.5.0: scheme-referenced filament delete warning does not cascade to one filament; the crafted gates fixture triggers Internal error (product bug)",
     "m4d_macos_mixing_filops": "2.5.0: OK on the scheme-referenced filament warning removes the filament but leaves the mixing scheme (no cascade; product bug)",
 }
 
 
 def macos_blocked_cases() -> list[str]:
-    """macOS cases blocked by the Orca 2.5.0 3MF geometry-loading bug."""
+    """macOS cases blocked by confirmed Orca 2.5.0 product bugs."""
     return list(MACOS_BLOCKED_250)
 
 
