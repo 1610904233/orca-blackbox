@@ -231,23 +231,32 @@ def main() -> int:
 
         colors, ids = material_colors(P)
         proj_colors, paint, extruders = project_colour_info(P)
-        import_colors = [c for c in proj_colors
-                         if norm_hex(c) in IMPORT_COLORS]
         red_px, blue_px = visual_red_blue(session)
+        # 2.5.0 maps the OBJ's two MTL colours onto filament slots through the
+        # new Import Model dialog (Direct Filament Mapping): the imported
+        # colours come out as red/blue-family values (measured #ED1C24 /
+        # #1919E5, not the old exact #E61919/#1A1DE5), appended after the
+        # seeded slots. Identify them by colour family, last occurrence, so a
+        # pre-existing red slot in the profile cannot shadow the import.
+        red_slots = [i + 1 for i, c in enumerate(proj_colors) if is_red(c)]
+        blue_slots = [i + 1 for i, c in enumerate(proj_colors) if is_blue(c)]
+        import_slots = (sorted({red_slots[-1], blue_slots[-1]})
+                        if red_slots and blue_slots else [])
         print(f"{LOG} 3mf display={colors} project_colors={proj_colors} "
               f"material_ids={sorted(ids)} paint={paint} extruders={extruders} "
-              f"import_colors={import_colors} pixels={red_px}/{blue_px}")
-        # The Append path stores the two imported colours as new filament
-        # slots in project_settings. Identify those exact MTL colours (the
-        # seeded profile also has an unrelated red slot), require both to be
-        # visible, and later require the gcode to use their slots.
-        two_colors = (len(import_colors) == 2
+              f"red_slots={red_slots} blue_slots={blue_slots} "
+              f"pixels={red_px}/{blue_px}")
+        # The 2.5.0 import appends the two mapped colours as filament slots in
+        # project_settings; require both colour families on the plate, and
+        # later require the gcode to use their slots.
+        two_colors = (len(import_slots) == 2
                       and red_px > 50 and blue_px > 50)
         results["two material colours in 3mf"] = (
-            f"PASS (import_colors={import_colors}, pixels={red_px}/{blue_px})"
+            f"PASS (import_slots={import_slots}, pixels={red_px}/{blue_px})"
             if two_colors else
             f"FAIL (display={colors}, project={proj_colors}, "
             f"paint={paint}, extruders={extruders}, "
+            f"red_slots={red_slots}, blue_slots={blue_slots}, "
             f"pixels={red_px}/{blue_px})")
 
         if not m7.op_slice(session, results, key="slice + export",
@@ -257,8 +266,6 @@ def main() -> int:
         data = G.read_bytes()
         import m8_common as m8
         used = m8.used_filaments(data)
-        import_slots = [i + 1 for i, c in enumerate(proj_colors)
-                        if norm_hex(c) in IMPORT_COLORS]
         print(f"{LOG} used filaments={used} import slots={import_slots}")
         results["gcode uses two filament slots"] = (
             f"PASS ({used})" if len(used) >= 2 else f"FAIL ({used})")
