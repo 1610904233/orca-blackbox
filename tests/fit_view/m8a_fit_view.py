@@ -104,7 +104,14 @@ def main() -> int:
         time.sleep(1.0)
 
         # --- #18: single model selected -> Fit -> zoom_to_selection ------
-        if not m7.select_model(session):
+        # 2.5.0: the rotate-tooltip observable no longer flips (the tooltip
+        # reads empty after the click); selection is verified by the
+        # bottom-right object-info panel + the white bounding box.
+        # select_object_strict clicks candidates with per-click foreground
+        # and uses that panel as the oracle.
+        sel_pt = m7.select_object_strict(session)
+        print(f"{LOG} selection point={sel_pt}")
+        if sel_pt is None:
             results["model selected"] = "FAIL"
             return m7.m7_verdict(results)
         time.sleep(0.8)

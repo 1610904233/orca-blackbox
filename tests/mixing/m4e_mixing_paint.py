@@ -141,31 +141,14 @@ def find_slot(session, pred):
 
 
 def select_model(session):
-    """Click the model's chromatic centroid until the ROTATE slot's tooltip
-    stops demanding a selection. The Rotate slot is located by tooltip scan
-    (size-adaptive): the fixed x=760 hover was the windowed-era position and
-    silently read a neighboring tooltip after the maximize, so the 'selected'
-    observable flipped on garbage text."""
-    rot_x, _ = find_slot(session, lambda t: "rotate" in t)
-    if rot_x is None:
-        print(f"{LOG} rotate slot not found by tooltip scan")
-        return False
-    for _ in range(4):
-        pos = find_model_centroid(session)
-        print(f"{LOG} model centroid: {pos}")
-        if not pos:
-            time.sleep(1.0)
-            continue
-        sx, sy = client(session, pos[0], pos[1])
-        winutil.user32.SetCursorPos(sx, sy)
-        time.sleep(0.2)
-        winutil.real_click_screen(sx, sy)
-        time.sleep(1.2)
-        tip = hover_tooltip_text(session, rot_x, BAR_Y)
-        print(f"{LOG} rotate tooltip after click: {tip!r}")
-        if tip and "select" not in tip.lower():
-            return True
-    return False
+    """2.5.0: verify selection via the bottom-right object-info panel (the
+    rotate tooltip no longer leaves 'Please select at least...' after a
+    successful click). Reuse m7.select_object_strict's candidate clicks with
+    per-click foreground grants and the info-panel oracle."""
+    import m7_common as m7
+    pt = m7.select_object_strict(session)
+    print(f"{LOG} object-info selection point={pt}")
+    return pt is not None
 
 
 def palette_state(session):
