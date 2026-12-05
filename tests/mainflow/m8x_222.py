@@ -206,7 +206,14 @@ def main() -> int:
         objw = next((w for w in band if "bject" in w[0].lower()), None)
         if not objw:
             return None, None
-        real_click(objw[1] + objw[3] // 2, objw[2] + objw[4] // 2)
+
+        def fg_click(client_x, client_y):
+            # 2.5.0: row clicks are swallowed unless the app owns the
+            # foreground; grant it per click (same fix as m8a/m4e selection).
+            fx, fy = m7.client(session, client_x, client_y)
+            winutil.real_click_with_foreground(session.hwnd, fx, fy)
+
+        fg_click(objw[1] + objw[3] // 2, objw[2] + objw[4] // 2)
         time.sleep(1.5)
         sx, sy = m7.client(session, 200, (y1 + 780) // 2)
         user32.SetCursorPos(sx, sy)
@@ -233,14 +240,14 @@ def main() -> int:
             if (outside_y and outside_y > plate_y + 10) else plate_y + 30
         cx = 200
         if outside_y:
-            real_click(*m7.client(session, cx, outside_y + 8))
+            fg_click(cx, outside_y + 8)
             time.sleep(1.0)
         cleared = not m7.object_selected(session)
         # V 形模型的行高/位置与 PA 塔略有差异，扫 ±12px 找到可点中的行
         sel = False
         for ty in (tower_y, tower_y - 6, tower_y - 12,
                    tower_y + 6, tower_y + 12):
-            real_click(*m7.client(session, cx, ty))
+            fg_click(cx, ty)
             time.sleep(1.0)
             if m7.object_selected(session):
                 print(f"{LOG} model row selected at y={ty}")
