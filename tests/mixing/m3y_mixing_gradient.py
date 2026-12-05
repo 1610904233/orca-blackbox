@@ -159,7 +159,8 @@ def main() -> int:
             results["gradient registers"] = (
                 "PASS" if registered else "FAIL")
             results["default label F3->F2"] = (
-                "PASS" if label0 == "F3->F2" else "FAIL")
+                "PASS" if (label0 or "").replace(" ", "") == "F3->F2"
+                else f"FAIL (raw={label0!r})")
 
         # --- #34/#33b: re-open in gradient, swap direction ---
         swapped = False
@@ -197,7 +198,9 @@ def main() -> int:
         label1 = after2[-1][0] if after2 else None
         print(f"[m3y] entries after swap: {[e[0] for e in after2]}")
         results["swap flips direction"] = (
-            "PASS" if (swapped and label1 == "F2->F3") else "FAIL")
+            "PASS" if (swapped
+                       and (label1 or "").replace(" ", "") == "F2->F3")
+            else f"FAIL (raw={label1!r})")
 
         # --- #35: recommendation fill + Cancel registers nothing ---
         cancel_ok = False

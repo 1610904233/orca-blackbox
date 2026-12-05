@@ -559,7 +559,13 @@ def assign_filament_via_row(session, row_xy, want_slot):
     _i, (shwnd, shmenu) = got
     rows = m7.list_menu(shmenu)
     print(f"{LOG} filament submenu: {[l for _i2, l in rows]}")
-    if not click_menu_index(session, shwnd, shmenu, want_slot):
+    # 2.5.0: the submenu has ONE row per physical filament (4 rows), so the
+    # 1-based last-slot number (4) is out of range as a 0-based menu index.
+    # 2.4.2 carried an extra trailing row, so min() keeps its old index 4.
+    last_idx = min(want_slot, max(len(rows) - 1, 0))
+    print(f"{LOG} filament submenu rows={len(rows)} "
+          f"chosen_index={last_idx}")
+    if not click_menu_index(session, shwnd, shmenu, last_idx):
         m7.dismiss_menus(session)
         return False
     time.sleep(1.5)

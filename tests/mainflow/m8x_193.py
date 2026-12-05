@@ -85,15 +85,20 @@ def boot_retry(args, model, tries=3):
 
 def cube_point(session):
     """点候选点直到 object-info 报 8000mm³ → 返回**证明落在 cube20 上**的
-    客户区坐标（色块启发式会误选 Prusa 长条，实测 359px）。"""
+    客户区坐标（色块启发式会误选 Prusa 长条，实测 359px）。
+
+    2.5.0: use a per-click foreground grant and hide the shell overlay — a
+    plain real click is swallowed when the app does not own the foreground
+    (the same lesson as the m8a/m4e selection recalibration)."""
     import m7_common as m7
+    from harness import import_util
     from harness import winutil as wu
+    import_util.hide_dim_overlays()
     for (cx, cy) in m7.model_candidates(session):
-        for dx, dy in ((0, 0), (0, -8), (0, 8), (-6, 0), (6, 0)):
+        for dx, dy in ((0, 0), (0, -8), (0, 8), (-6, 0), (6, 0),
+                       (0, -16), (0, 16), (-12, 0), (12, 0)):
             sx, sy = m7.client(session, cx + dx, cy + dy)
-            wu.user32.SetCursorPos(sx, sy)
-            time.sleep(0.15)
-            wu.real_click_screen(sx, sy)
+            wu.real_click_with_foreground(session.hwnd, sx, sy)
             time.sleep(0.6)
             if "8000" in (m7.object_info_text(session) or ""):
                 print(f"{LOG} cube point @({cx + dx},{cy + dy})")

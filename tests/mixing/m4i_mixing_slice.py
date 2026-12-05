@@ -51,7 +51,7 @@ from m3u_mixing_ratio_flow import (compat_blocked, make_compatible,  # noqa: E40
 
 LOG = "[m4i]"
 LABEL_RATIO = re.compile(r"^F\d+ \d+%(\+F\d+ \d+%)+$")
-LABEL_GRADIENT = re.compile(r"^F\d+->F\d+$")
+LABEL_GRADIENT = re.compile(r"^F\d+\s*->\s*F\d+$")
 
 
 def register_scheme(session, mode, n_before):

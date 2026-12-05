@@ -3,8 +3,9 @@
 # feishu: baseline#230
 # 行文: 文件 → 导入 → project.3mf → 核对盘数、对象、打印参数是否还原。
 # 夹具: fixtures/assembly_pokemon_box.3mf（8 objects / 8 parts / 3 plates）。
-# 判定（2026-12-02 更新预期）: 导入 → 另存 3mf；对象/零件/名称/extruder/颜色
-# 必须还原；盘数减少、filament/print 工艺配置被重映射属于预期丢失。
+# 判定（2026-12-05，2.5.0 修复包）: 导入 → 另存 3mf；对象/零件/名称/extruder/
+# 颜色必须还原；盘数完整保留（2.5.0 修复后 src==saved；2.4.2 的盘数减少不再
+# 作为本分支预期）；filament/print 工艺配置被重映射仍属预期丢失。
 # 源夹具 8 objects / 8 parts / 3 plates / 3 filament colours。
 import ctypes
 import json
@@ -155,9 +156,9 @@ def main() -> int:
                        and src["settings"]["filament_type"]
                        == got["settings"]["filament_type"])
             else f"FAIL (src={src['settings']}, saved={got['settings']})")
-        results["plates lost (updated expectation)"] = (
+        results["plates preserved (2.5.0)"] = (
             f"PASS (src={src['plates']}, saved={got['plates']})"
-            if got["plates"] < src["plates"]
+            if got["plates"] == src["plates"]
             else f"FAIL (src={src['plates']}, saved={got['plates']})")
         results["process settings lost/remapped (updated expectation)"] = (
             f"PASS (src={src['settings']}, saved={got['settings']})"

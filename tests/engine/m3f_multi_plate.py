@@ -49,13 +49,32 @@ def switch_to_slice_all(session) -> bool:
     if not row:
         return False
     rect = row[0][1]
-    winutil.msg_click_screen((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        _, main2 = export_util.find_slice_buttons(session.hwnd)
-        if main2 and "Slice all" in main2[0]:
-            return True
-        time.sleep(0.3)
+    rx, ry = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2
+    # 2.5.0: the dropdown rows are custom popup controls; a message click
+    # does not activate them (measured 12-05). Hide the Shell_SystemDim
+    # overlay and use a real click, reopening the dropdown once for the
+    # activation-click case.
+    from harness import import_util
+    for attempt in (1, 2):
+        if attempt == 2:
+            winutil.msg_click_screen(cx, cy, session.hwnd)
+            popup = export_util.wait_popup(session.pid, timeout_s=5.0)
+            if not popup:
+                return False
+            rows = export_util._children_texts(popup[3])
+            row = [r for r in rows if "Slice all" in r[0]]
+            if not row:
+                return False
+            rect = row[0][1]
+            rx, ry = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2
+        import_util.hide_dim_overlays()
+        winutil.real_click_screen(rx, ry, hold_ms=120)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            _, main2 = export_util.find_slice_buttons(session.hwnd)
+            if main2 and "Slice all" in main2[0]:
+                return True
+            time.sleep(0.3)
     return False
 
 

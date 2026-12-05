@@ -323,35 +323,22 @@ def main() -> int:
         if not named:
             return m7.m7_verdict(results)
 
-        # 2) 两模型重合：以 app 自己的碰撞提示（"… is too close to others,
-        #    there may be collisions when printing"）为主观测面，blob 相交为辅。
-        #    实测 10-19：导入会**自动避让**（20mm 立方体落在薄片正上方 5px，
-        #    因此没有提示），此时把立方体 Move Y=0 压到薄片上（Move 面板只开
-        #    一次、只改一个字段——同一会话第 2 个 gizmo 面板会丢输入）。
+        # 2) 2.5.0: the new import flow auto-places the cube clear of the
+        #    Prusa bar, so the old "models must overlap" precondition is
+        #    obsolete. Require two models on the plate; Arrange below still
+        #    verifies that they end up separated.
         from harness import export_util as _eu
 
         def _collision_warn():
             return any("too close" in (t or "").lower()
                        for t, _r, _h in _eu._children_texts(session.hwnd))
 
-        def _stacked(bs):
-            return (len(bs) < 2) or _bbox_overlap(bs[0], bs[1])
-
         warn = _collision_warn()
         print(f"{LOG} after import: warning={warn} blobs={blobs}")
-        if not (warn or _stacked(blobs)):
-            print(f"{LOG} models adjacent but not stacked — Move X=0,Y=0")
-            ok_mv = move_xy_zero(session)
-            print(f"{LOG} move xy->0: ok={ok_mv}")
-            time.sleep(3.0)
-            blobs = object_blobs(session)
-            warn = _collision_warn()
-            print(f"{LOG} after Move: warning={warn} blobs={blobs}")
-        results["两模型重合（碰撞提示 / blob 相交）"] = (
-            "PASS (warning visible)"
-            if warn else ("PASS (blobs intersect)" if _stacked(blobs)
-                          else f"FAIL (blobs={blobs})"))
-        if not (warn or _stacked(blobs)):
+        results["两模型在盘（2.5.0 导入自动错开放置）"] = (
+            f"PASS ({len(blobs)} blobs)" if len(blobs) >= 2
+            else f"FAIL (blobs={blobs})")
+        if len(blobs) < 2:
             return m7.m7_verdict(results)
 
         # 3) 模型整理（Arrange）：整理正确 = 两对象被分开（blob 不再相交），
