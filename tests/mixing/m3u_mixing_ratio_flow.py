@@ -90,21 +90,47 @@ def make_compatible(session, dlg):
 
 
 def rec_badges(dlg):
-    """24x24 swatch panels below the 'Mixing Recommendations' title that
-    sit ABOVE the footer band (the grid lives in the scrolled content and
-    is covered by the OK/Cancel footer until the content is scrolled)."""
+    """Recommendation swatches below the 'Mixing Recommendations' title.
+
+    2.5.0 draws the recommendations as 24x24 colour blocks inside ONE custom
+    panel (no per-swatch child windows), so the old 22-26px wxWindowNR search
+    finds nothing. Capture that panel and return the chroma-blob rects in
+    screen coordinates; the first one is the 2-material recommendation."""
+    import cv2
+    import numpy as np
     hit = mdu.find_static(dlg, "Mixing Recommendations")
     if not hit:
         return []
     ft = mdu.footer_top(dlg)
     ty1 = hit[1][3]
-    out = [(r, h) for t, c, r, h in mixing_util.children(dlg)
-           if c == "wxWindowNR" and 22 <= r[2] - r[0] <= 26
-           and 22 <= r[3] - r[1] <= 26 and ty1 - 4 <= r[1] <= ty1 + 150
-           and (ft is None or r[3] < ft - 4)
-           and mdu.user32.IsWindowVisible(h)]
-    out.sort(key=lambda rh: (rh[0][1], rh[0][0]))
-    return [r for r, _h in out]
+    panel = None
+    for _t, c, r, h in mixing_util.children(dlg):
+        if c != "wxWindowNR" or not mdu.user32.IsWindowVisible(h):
+            continue
+        w, hh = r[2] - r[0], r[3] - r[1]
+        if (w > 200 and hh > 100 and r[1] >= ty1 - 10
+                and (ft is None or r[3] <= ft + 2)):
+            panel = (r, h)
+            break
+    if panel is None:
+        return []
+    (px0, py0, _px1, _py1), ph = panel
+    img = mdu.hwnd_pixels(ph)
+    spread = img.max(axis=2).astype(int) - img.min(axis=2).astype(int)
+    mask = (spread > 40).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, _lbl, stats, _cents = cv2.connectedComponentsWithStats(mask, 8)
+    out = []
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        hh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if 200 <= area <= 900 and 18 <= w <= 30 and 18 <= hh <= 30:
+            x0 = px0 + int(stats[i, cv2.CC_STAT_LEFT])
+            y0 = py0 + int(stats[i, cv2.CC_STAT_TOP])
+            out.append((x0, y0, x0 + w, y0 + hh))
+    out.sort(key=lambda r: (r[1], r[0]))
+    return out
 
 
 def click_rect(rect):
@@ -154,6 +180,11 @@ def main() -> int:
             badges = rec_badges(dlg)
             print(f"[m3u] rec badges: {len(badges)}")
             if badges:
+                # The 2.5.0 dialog can sit under the same full-screen
+                # Shell_SystemDim overlay as the import dialog; hide it
+                # before the real click on the drawn swatch.
+                from harness import import_util
+                import_util.hide_dim_overlays()
                 click_rect(badges[0])
                 legs = mdu.legend_pcts(dlg)
                 print(f"[m3u] legends after rec click: {legs}")

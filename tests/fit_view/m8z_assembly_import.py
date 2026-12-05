@@ -104,8 +104,19 @@ def main() -> int:
         print(f"{LOG} assembly slot @{ax} tip={atip!r}")
         switched = False
         if ax is not None:
-            m7.click_slot(session, ax)
-            time.sleep(2.5)
+            # 2.5.0: the toolbar is self-drawn and the app does not own the
+            # foreground after boot, so a plain real click is swallowed (the
+            # same lesson as plater selection). Grant foreground per click,
+            # hide any Shell_SystemDim overlay, then park the cursor away so
+            # the tooltip does not tint the before/after diff.
+            from harness import import_util, winutil
+            import_util.hide_dim_overlays()
+            sx, sy = m7.client(session, ax, m7.BAR_Y)
+            winutil.real_click_with_foreground(session.hwnd, sx, sy)
+            time.sleep(3.0)
+            px, py = m7.client(session, 960, 500)
+            winutil.user32.SetCursorPos(px, py)
+            time.sleep(0.6)
             after = capture_bgr(session)
             import numpy as np
             diff = float(np.mean(np.abs(
