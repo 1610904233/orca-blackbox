@@ -571,6 +571,9 @@ def close_calibration_menu(session, timeout_s: float = 5.0) -> bool:
     # the automation failure was focus, not product behaviour.
     fg = winutil.force_set_foreground(session.hwnd)
     print(f"[topbar] close_calibration: foreground={fg}")
+    fg_hwnd = winutil.user32.GetForegroundWindow()
+    print(f"[topbar] close_calibration: fg_hwnd={fg_hwnd:#x} "
+          f"cls={winutil.window_class(fg_hwnd)!r}")
     time.sleep(0.4)
     for _ in range(3):
         winutil.user32.keybd_event(0x1B, 0, 0, 0)
@@ -579,11 +582,25 @@ def close_calibration_menu(session, timeout_s: float = 5.0) -> bool:
         time.sleep(0.4)
         if not _enum_menu_windows(session.pid):
             return True
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if not _enum_menu_windows(session.pid):
-            return True
-        time.sleep(0.3)
+    # 2.5.0: the popup (#32768) keeps the foreground, so the frame-level ESC
+    # never reaches its modal loop. Post ESC straight to the popup; if that
+    # still fails, dismiss it with an outside click on the title bar.
+    for m in _enum_menu_windows(session.pid):
+        hwnd = m[4]
+        winutil.user32.PostMessageW(hwnd, 0x0100, 0x1B, 0x00010001)  # WM_KEYDOWN
+        winutil.user32.PostMessageW(hwnd, 0x0101, 0x1B, 0xC0010001)  # WM_KEYUP
+    time.sleep(0.6)
+    if not _enum_menu_windows(session.pid):
+        print("[topbar] close_calibration: popup ESC worked")
+        return True
+    l, t, r, _b = winutil.window_rect(session.hwnd)
+    x, y = (l + r) // 2, t + 12
+    winutil.user32.SetCursorPos(x, y)
+    time.sleep(0.2)
+    winutil.real_click_screen(x, y)
+    time.sleep(0.8)
+    print("[topbar] close_calibration: ESC failed; title-bar click "
+          f"closed={not _enum_menu_windows(session.pid)}")
     return not _enum_menu_windows(session.pid)
 
 
