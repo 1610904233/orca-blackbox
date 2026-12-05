@@ -773,18 +773,15 @@ for _name, _meta in MACOS_BASELINE.items():
     _meta.setdefault("platforms", ("macos",))
     _meta.setdefault("group", "engine")
 
-# Orca 2.5.0 product blockers (reproduced on macOS; no compatibility code):
-# - File > Save Project / Cmd+S clears the unsaved marker but does not
-#   rewrite the project file (Save Project as... does write).
-# - Deleting a scheme-referenced filament does not cascade to the one-filament
-#   state; the mixing scheme stays behind (m4a's crafted fixture additionally
-#   hits an Internal error).
-MACOS_BLOCKED_250 = {
-    "m8x_202_macos_save_as": "2.5.0: plain Save Project after Save As B clears the dirty marker but does not rewrite B (Save As works)",
-    "m8x_201_macos_save_project": "2.5.0: File > Save Project / Cmd+S clears the unsaved marker but does not rewrite the project file (Save As works)",
-    "m4a_macos_mixing_gates": "2.5.0: scheme-referenced filament delete warning does not cascade to one filament; the crafted gates fixture triggers Internal error (product bug)",
-    "m4d_macos_mixing_filops": "2.5.0: OK on the scheme-referenced filament warning removes the filament but leaves the mixing scheme (no cascade; product bug)",
-}
+# Orca 2.5.0 product blockers.  All previously blocked cases are unblocked
+# as of 2026-12-05:
+# - the 3MF geometry-load bug was fixed in the replaced 2.5.0 build;
+# - m8x_201/m8x_202 plain Save Project works (the harness had moved the file
+#   away from the app's recorded path);
+# - m4a/m4d delete cascade works (stale trash/OK coordinates and one reversed
+#   assertion on the 1-filament Color Mixing row).
+# Keep the registry mechanism for future product bugs.
+MACOS_BLOCKED_250: dict[str, str] = {}
 
 
 def macos_blocked_cases() -> list[str]:

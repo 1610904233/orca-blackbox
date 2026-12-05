@@ -1176,6 +1176,7 @@ class MacOSDriver:
                          name_is_stem: bool = False,
                          accept_anywhere: bool = False,
                          search_roots: Sequence[Path | str] | None = None,
+                         move_found: bool = True,
                          ) -> bool:
         """Fill the open native save panel and commit it.
 
@@ -1190,10 +1191,18 @@ class MacOSDriver:
         extension (the STL export appends ``.stl`` even to a name that already
         has one).
 
-        Returns True when the requested ``path`` exists afterwards.
+        ``move_found=False`` leaves a file that the panel saved into another
+        folder where the app wrote it, and records that path on
+        ``self.last_save_path``.  Cases that later verify a *plain* save need
+        this: the app keeps rewriting its own recorded path, so relocating
+        the file would make the verification watch the wrong file.
+
+        Returns True when the requested ``path`` exists afterwards (or a
+        relocated file was found when ``move_found`` is False).
         """
         self._require_ax()
         target = Path(path).expanduser().resolve()
+        self.last_save_path = None
         panel = self.find_file_dialog(
             win.pid, titles=titles or self._SAVE_PANEL_TITLES,
             exclude_id=win.id, timeout_s=12.0)
@@ -1308,6 +1317,7 @@ class MacOSDriver:
 
         if target.exists():
             print(f"[macos] save_file_dialog: wrote {target}")
+            self.last_save_path = target
             return True
 
         # The panel may have saved into another folder, or the app may have
@@ -1415,6 +1425,10 @@ class MacOSDriver:
         for cand in candidates:
             if cand == target:
                 break
+            if not move_found:
+                print(f"[macos] save_file_dialog: keep saved file {cand}")
+                self.last_save_path = cand
+                return True
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(cand), str(target))
@@ -1423,6 +1437,7 @@ class MacOSDriver:
             except OSError as exc:
                 print(f"[macos] save_file_dialog: move failed: {exc}")
         if target.exists():
+            self.last_save_path = target
             return True
         print(f"[macos] save_file_dialog: {target} not found after save "
               f"(candidates={[str(c) for c in candidates]})")

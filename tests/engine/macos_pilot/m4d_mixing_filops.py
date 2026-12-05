@@ -63,7 +63,7 @@ from mac_common import (  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m4d"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-TRASH = (378, 384)
+TRASH = (369, 385)
 ENTRY_DOTS = (191, 562)
 
 
@@ -122,6 +122,16 @@ def frame_diff(a, b, rect: Rect, threshold: int = 40) -> float:
 def click_button(driver, win, words, label):
     target = next((q for q in words
                    if q.text.strip().lower() == label.lower()), None)
+    if target is None and label.lower() == "ok":
+        # 2.5.0's small OK is often missed by OCR; it sits ~95 px left of
+        # Cancel in the warning dialog.
+        cancel = next((q for q in words
+                       if q.text.strip().lower() == "cancel"), None)
+        if cancel is not None:
+            driver.click(win.rect.x + cancel.rect.center[0] - 95,
+                         win.rect.y + cancel.rect.center[1])
+            time.sleep(1.5)
+            return True
     if target is None:
         return False
     driver.click(win.rect.x + target.rect.center[0],
@@ -281,9 +291,12 @@ def delete_session(driver, datadir, rep) -> None:
         panel = [w for w in ocr_win(driver, win)
                  if w.text.strip().lower() == "color mixing"
                  and w.rect.x < 200]
-        rep.check("B 删到 1 个耗材：Color Mixing 行仍可见（2.5.0）",
-                  rows(driver, win) == 1 and bool(panel),
-                  f"rows={rows(driver, win)} panel={[w.rect.to_xywh() for w in panel]}")
+        # #88 / manual 2.5.0: with one filament the Color Mixing row (and
+        # its add-mixing entry) is hidden.
+        rep.check("#88 删到 1 个耗材：Color Mixing 行隐藏",
+                  rows(driver, win) == 1 and not panel,
+                  f"rows={rows(driver, win)} "
+                  f"panel={[w.rect.to_xywh() for w in panel]}")
         click_trash(driver, win)
         rep.check("B 只剩 1 个时 trash 不再删除", rows(driver, win) == 1,
                   f"rows={rows(driver, win)}")

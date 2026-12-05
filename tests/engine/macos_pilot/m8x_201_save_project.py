@@ -39,7 +39,7 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
 
 from harness.platform.factory import get_driver  # noqa: E402
 from mac_common import (  # noqa: E402
-    ARTIFACTS, Reporter, close_app, launch_and_focus,
+    ARTIFACTS, Reporter, close_app, find_saved_file, launch_and_focus,
 )
 import m7b_new_project as m7b  # noqa: E402
 import m8x_200_open_project as c200  # noqa: E402
@@ -47,6 +47,8 @@ import m8x_202_save_as as c202  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m8x_201"
 DEFAULT_MODEL = HERE / "fixtures" / "snapmates_nonmixed.3mf"
+SAVE_ROOTS = [ARTIFACTS / "pilot", Path.home() / "Desktop",
+              Path.home() / "Documents", Path.home() / "Downloads"]
 
 
 def md5(path: Path) -> str:
@@ -79,6 +81,7 @@ def main() -> int:
     shutil.copy2(args.model, model)
     proj = work / "m8x_201_proj.3mf"
     roundtrip = work / "m8x_201_roundtrip.3mf"
+    saved_paths: list[Path] = []
 
     rep = Reporter(OUT)
     rep.log("=== m8x_201 macOS save project ===")
@@ -104,12 +107,17 @@ def main() -> int:
             rep.check("s1 第一次改动（Add Cube）",
                       c202.dirty(driver, app, win, rep, "s1 改动 1"))
             rep.check("s1 打开另存为面板", c202.open_save_as(driver, win, rep))
-            saved = driver.save_file_dialog(win, proj, default_dir=work)
-            rep.check("s1 项目已命名（另存为）",
-                      saved and proj.exists(),
-                      f"size={proj.stat().st_size if proj.exists() else 0}")
-            if not proj.exists():
+            started = time.time()
+            driver.save_file_dialog(win, proj, default_dir=work,
+                                    move_found=False)
+            actual = (driver.last_save_path
+                      or find_saved_file(proj, started, [work] + SAVE_ROOTS))
+            rep.check("s1 项目已命名（另存为）", actual is not None,
+                      f"requested={proj} actual={actual}")
+            if actual is None:
                 raise RuntimeError("save-as produced no project")
+            proj = actual
+            saved_paths.append(proj)
 
             rep.check("s1 第二次改动（Add Cube）",
                       c202.dirty(driver, app, win, rep, "s1 改动 2"))
@@ -119,7 +127,12 @@ def main() -> int:
                       f"enabled={getattr(item, 'enabled', None)}")
             if item is None:
                 raise RuntimeError("Save Project menu unavailable")
-            driver.click_control(item)
+            # 2.5.0's File > Save Project menu item is a native item that
+            # AXPress frequently misses; Cmd+S is the same save action and
+            # rewrites the project's real path (verified 2026-12-05).
+            driver.set_foreground(win)
+            time.sleep(0.4)
+            driver.send_key("s", modifiers=("cmd",))
 
             dialog_seen = False
             deadline = time.monotonic() + 25.0
@@ -180,12 +193,19 @@ def main() -> int:
                 raise RuntimeError("model did not arrive after open")
 
             rep.check("s2 打开另存为面板", c202.open_save_as(driver, win, rep))
-            saved2 = driver.save_file_dialog(win, roundtrip, default_dir=work)
-            rt_count = (c200.object_count(roundtrip)
-                        if roundtrip.exists() else -1)
+            started2 = time.time()
+            driver.save_file_dialog(win, roundtrip, default_dir=work,
+                                    move_found=False)
+            actual2 = (driver.last_save_path
+                       or find_saved_file(roundtrip, started2,
+                                          [work] + SAVE_ROOTS))
+            rt_count = c200.object_count(actual2) if actual2 else -1
+            if actual2 is not None:
+                saved_paths.append(actual2)
             rep.check("s2 编辑随项目恢复（几何往返一致）",
-                      saved2 and rt_count == saved_count,
-                      f"saved={saved_count} roundtrip={rt_count}")
+                      actual2 is not None and rt_count == saved_count,
+                      f"saved={saved_count} roundtrip={rt_count} "
+                      f"path={actual2}")
             rep.check("app alive (s2)", app.alive())
         except Exception as exc:  # noqa: BLE001
             rep.check("s2 unexpected", False, f"{type(exc).__name__}: {exc}")
@@ -197,6 +217,17 @@ def main() -> int:
         rep.check("unexpected", False, f"{type(exc).__name__}: {exc}")
         traceback.print_exc()
     finally:
+        # Keep evidence under artifacts/ even when the shared save panel put
+        # the file on the Desktop (or a previous case's work folder).
+        for saved in saved_paths:
+            try:
+                if not saved.exists() or saved.parent == work:
+                    continue
+                shutil.copy2(saved, work / saved.name)
+                if ARTIFACTS not in saved.parents:
+                    saved.unlink()
+            except OSError:
+                pass
         exit_code = rep.save({
             "covered": ["#201"],
             "edit_mapping": "Add Cube replaces Rotate Z=45 (no macOS gizmo)",

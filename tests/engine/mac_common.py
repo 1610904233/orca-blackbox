@@ -365,6 +365,44 @@ def wait_for_model(driver, app, win, *, timeout_s: float = 60.0,
     return False, last_frame, last_frac, seen
 
 
+def find_saved_file(target: Path, started: float, roots,
+                    *, timeout_s: float = 8.0) -> Path | None:
+    """Return the fresh file the app actually wrote, without moving it.
+
+    The shared NSSavePanel "recent places" can make Save Project as... land in
+    a previous case's work folder (or the Desktop) even though the driver got
+    the right name.  Plain Save later rewrites *that* file, so cases that
+    verify a plain save must keep the app's real path instead of relocating
+    the file with ``recover_saved_file``.
+    """
+    target = Path(target)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if target.exists():
+            return target
+        candidates: list[Path] = []
+        for root in roots:
+            root = Path(root)
+            if not root.is_dir():
+                continue
+            try:
+                for cand in root.rglob(target.stem + "*"):
+                    try:
+                        if (cand.is_file() and cand != target
+                                and cand.stat().st_mtime >= started - 2.0):
+                            candidates.append(cand)
+                    except OSError:
+                        continue
+            except OSError:
+                continue
+        if candidates:
+            candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            print(f"[mac_common] actual save path {candidates[0]}")
+            return candidates[0]
+        time.sleep(0.5)
+    return None
+
+
 def recover_saved_file(target: Path, started: float, roots,
                        *, timeout_s: float = 6.0) -> Path | None:
     """Move a just-saved file that landed in the wrong folder into ``target``.
