@@ -564,10 +564,21 @@ def close_calibration_menu(session, timeout_s: float = 5.0) -> bool:
     """
     winutil.user32.SetForegroundWindow(session.hwnd)
     time.sleep(0.5)
-    for _ in range(2):
+    # 2.5.0: SetForegroundWindow is a no-op under the foreground lock, so the
+    # ESC below went to whatever owned the foreground. Grant it through
+    # AttachThreadInput (the same trick the plater click helpers use) and
+    # retry ESC a few times; measured 12-05, manual ESC closes this menu, so
+    # the automation failure was focus, not product behaviour.
+    fg = winutil.force_set_foreground(session.hwnd)
+    print(f"[topbar] close_calibration: foreground={fg}")
+    time.sleep(0.4)
+    for _ in range(3):
         winutil.user32.keybd_event(0x1B, 0, 0, 0)
+        time.sleep(0.08)
         winutil.user32.keybd_event(0x1B, 0, 2, 0)
-        time.sleep(0.25)
+        time.sleep(0.4)
+        if not _enum_menu_windows(session.pid):
+            return True
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if not _enum_menu_windows(session.pid):
