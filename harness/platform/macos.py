@@ -1499,23 +1499,38 @@ class MacOSDriver:
         frame = self.capture_screen()
         return recognize_text(frame, panel.rect)
 
-    def _scroll_browser(self, panel: WindowRef, *, down: bool = True) -> bool:
+    def _scroll_browser(self, panel: WindowRef, *, down: bool = True,
+                        x: float | None = None) -> bool:
         """Page the panel's file browser vertically (long folder lists).
 
         AX page actions are not honoured by this panel; a real wheel event
-        over the file list is what a user does and does scroll it.
+        over the *file column* is what a user does and does scroll it.  In
+        column view a wheel at the panel's right edge scrolls the leftmost
+        (home) column instead, so callers pass the x of a visible file row.
         """
         # Wheel only: the AX page actions on the browser's scroll areas can
         # scroll a different column and cancel the wheel's effect (measured:
         # the same wheel works in a probe that does not perform them).
         try:
-            x = panel.rect.x + panel.rect.w * 0.85
+            if x is None:
+                x = panel.rect.x + panel.rect.w * 0.85
             y = panel.rect.y + panel.rect.h * 0.55
             self.wheel(x, y, -6 if down else 6)
             return True
         except Exception as exc:  # noqa: BLE001
             print(f"[macos] wheel scroll failed: {exc!r}")
             return False
+
+    @staticmethod
+    def _file_column_x(words, panel: WindowRef) -> float | None:
+        """x centre of the visible file rows (column-view scroll target)."""
+        suffixes = (".3mf", ".stl", ".step", ".stp", ".obj", ".zip", ".svg",
+                    ".amf", ".ply", ".abc", ".usd", ".usdz", ".gcode")
+        files = [w for w in words
+                 if w.text.strip().lower().endswith(suffixes)]
+        if not files:
+            return None
+        return sum(w.rect.center[0] for w in files) / len(files)
 
     @staticmethod
     def _pick_file_word(words, target: Path):
@@ -1792,8 +1807,12 @@ class MacOSDriver:
             word = self._pick_file_word(last_words, target)
             if word is not None:
                 break
-            if pages < 6 and time.monotonic() - last_scroll > 2.5:
-                self._scroll_browser(panel, down=True)
+            if pages < 10 and time.monotonic() - last_scroll > 2.5:
+                # Scroll over the visible file column: a wheel at the
+                # panel's right edge scrolls the home column in column view.
+                self._scroll_browser(
+                    panel, down=True,
+                    x=self._file_column_x(last_words, panel))
                 pages += 1
                 last_scroll = time.monotonic()
             if not retried and time.monotonic() >= retry_at and components:

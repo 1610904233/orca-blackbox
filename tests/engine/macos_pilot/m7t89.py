@@ -38,7 +38,6 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-import AppKit  # noqa: E402
 import numpy as np  # noqa: E402
 
 from harness.platform.macos_ocr import recognize_text  # noqa: E402
@@ -50,6 +49,7 @@ from mac_common import (  # noqa: E402
 import m7b_new_project as m7b  # noqa: E402
 import m8x_137_flow_param_tabs as c137  # noqa: E402
 import m8x_153_layout_print as c153  # noqa: E402
+import m8x_191 as c191  # noqa: E402
 import m8x_192 as c192  # noqa: E402
 import m7t74 as c74  # noqa: E402
 from m8b_official_color import drag  # noqa: E402
@@ -60,21 +60,6 @@ ROTATE_X = 772
 PAINT_ICON = (996, 90)
 PAINT_CHIP2 = (977, 145)       # palette tile for filament 2 (teal)
 PAINT_CIRCLE = (925, 260)      # brush tool; triangle only selects faces
-
-
-def paste(driver, win, x, y, text, rep):
-    driver.click(win.rect.x + x, win.rect.y + y)
-    time.sleep(0.4)
-    pb = AppKit.NSPasteboard.generalPasteboard()
-    pb.clearContents()
-    pb.setString_forType_(text, AppKit.NSPasteboardTypeString)
-    driver.send_key("a", modifiers=("cmd",))
-    time.sleep(0.2)
-    driver.send_key("v", modifiers=("cmd",))
-    time.sleep(0.4)
-    driver.send_key("return")
-    time.sleep(1.2)
-    rep.log(f"[INFO] set {text} @({x},{y})")
 
 
 def model_point(frame):
@@ -332,9 +317,13 @@ def main() -> int:
                      win.rect.y + MODEL_POINT[1])
         time.sleep(1.0)
 
-        driver.click(win.rect.x + ROTATE_X, win.rect.y + 90)
-        time.sleep(1.8)
-        paste(driver, win, 1047, 148, "45", rep)
+        # 2.4.3 moved the Rotate slot; reuse m8x_191's tooltip scan and the
+        # backspace/type commit (Cmd+V is ignored by the custom spin field).
+        rep.check("Rotate 面板激活", c191.ensure_rotate(driver, win))
+        rows = c191.rotate_row_fields(driver, win)
+        rep.log(f"[INFO] rotate rows={rows}")
+        rel = rows.get("rel") or [(935, 151), (997, 151), (1060, 151)]
+        c191.paste(driver, win, rel[2][0], rel[2][1], "45", rep)
         driver.capture(win).save_png(OUT / "rotated.png")
         rep.check("另存旋转后项目", c192.save_project(driver, win, rep, proj)
                   and proj.exists())
