@@ -779,7 +779,8 @@ def _type_chars_verified(session, hwnd, box, text):
     return True
 
 
-def type_into_field(session, box, text, old_len=4, wake=False, recipe=0):
+def type_into_field(session, box, text, old_len=4, wake=False, recipe=0,
+                    cancel_partial=False):
     """Focus the field with a REAL click, type + commit via message keyboard
     through the deepest canvas child (m6a: chars must land on the canvas
     window, not the frame).
@@ -795,6 +796,9 @@ def type_into_field(session, box, text, old_len=4, wake=False, recipe=0):
       recipe 1: single click + clear the field first (backspaces)
       recipe 2: double click
       recipe 3: double click + clear
+      recipe 4: per-char WM_CHAR with readback
+      recipe 5: real keybd_event typing
+      recipe 6: clipboard paste (atomic; bypasses per-char drops)
     `wake` prepends a bare click 1s before the real attempt."""
     fx, fy = client(session, *box)
     winutil.user32.SetCursorPos(fx, fy)
@@ -828,6 +832,26 @@ def type_into_field(session, box, text, old_len=4, wake=False, recipe=0):
             time.sleep(0.05)
             winutil.user32.keybd_event(vk, 0, 2, 0)
             time.sleep(0.12)
+    elif recipe == 6:
+        # clipboard paste: the whole string lands atomically, so a dropped
+        # per-character event cannot commit a truncated value (F-3).
+        if not winutil.set_clipboard_text(text):
+            print(f"{LOG} clipboard set failed — not committing")
+            return
+
+        def _combo(vk):
+            winutil.user32.keybd_event(0x11, 0, 0, 0)   # Ctrl down
+            time.sleep(0.05)
+            winutil.user32.keybd_event(vk, 0, 0, 0)
+            time.sleep(0.05)
+            winutil.user32.keybd_event(vk, 0, 2, 0)
+            time.sleep(0.05)
+            winutil.user32.keybd_event(0x11, 0, 2, 0)   # Ctrl up
+            time.sleep(0.15)
+
+        _combo(0x41)   # Ctrl+A select all
+        _combo(0x56)   # Ctrl+V paste
+        time.sleep(0.4)
     else:
         for ch in text:
             winutil._send_msg(hwnd, WM_CHAR, ord(ch), 0)
@@ -840,6 +864,19 @@ def type_into_field(session, box, text, old_len=4, wake=False, recipe=0):
     # retry ladder can try again.
     got = crop_read_cell(capture_bgr(session), box[0], box[1])
     if got and not got.startswith(text):
+        if cancel_partial:
+            # Clicking a sibling would COMMIT the partial value on 2.4.3
+            # (measured 12-07, m8x_190: '100' -> '1.00' was defocused into a
+            # committed Z move). For a field whose expected outcome is a
+            # rejection, cancel the edit instead of blurring it.
+            winutil.user32.keybd_event(0x1B, 0, 0, 0)
+            time.sleep(0.05)
+            winutil.user32.keybd_event(0x1B, 0, 2, 0)
+            time.sleep(0.3)
+            got2 = crop_read_cell(capture_bgr(session), box[0], box[1])
+            print(f"{LOG} partial edit cancelled with ESC: {got2!r} "
+                  f"(was {got!r})")
+            return
         # Focused-field rendering defeats OCR on the rotate panel (measured
         # 10-12, m7t74: the field visibly holds '45' but the focused cell OCRs
         # as '4' / '4|35' / '445559' — the caret/selection glyph splits the
@@ -1352,7 +1389,7 @@ def _already_selected(session) -> bool:
 
 
 def op_gizmo_field(session, slot_pred, row_label, index, value,
-                   fallback_dx=0):
+                   fallback_dx=0, cancel_partial=False):
     """Select + activate gizmo + type value into row field #index (index<0 =
     last row's last column, i.e. Rotate absolute Z). Returns (ok, text).
 
@@ -1391,7 +1428,7 @@ def op_gizmo_field(session, slot_pred, row_label, index, value,
     text = ""
     for attempt, (recipe, wake) in enumerate(
             [(0, False), (1, False), (0, True), (2, False), (3, False),
-             (4, False), (5, False)],
+             (4, False), (5, False), (6, False)],
             start=1):
         boxes = gizmo_row_boxes(session, row_label)
         if attempt == 1:
@@ -1404,7 +1441,8 @@ def op_gizmo_field(session, slot_pred, row_label, index, value,
             break
         type_into_field(session, boxes[idx][:2], value,
                         old_len=max(len(boxes[idx][2]), 4),
-                        wake=wake, recipe=recipe)
+                        wake=wake, recipe=recipe,
+                        cancel_partial=cancel_partial)
         _boxes2, text = read_gizmo_field(session, row_label, index,
                                          expect=value, timeout_s=6.0)
         print(f"{LOG} {row_label} attempt{attempt} recipe={recipe} "

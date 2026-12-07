@@ -143,7 +143,8 @@ def run_move_step(tag, field_idx, label, args, results):
             results[f"{tag} 选中 cube20"] = "FAIL"
             return False
         ok_t, txt = m7.op_gizmo_field(
-            session, lambda t: "move" in t, "position", field_idx, "100")
+            session, lambda t: "move" in t, "position", field_idx, "100",
+            cancel_partial=(label == "Z"))
         print(f"{LOG} {tag} {label}=100: ok={ok_t} read={txt!r}")
         good = bool(ok_t) and str(txt).startswith("100")
         if label == "Z":
