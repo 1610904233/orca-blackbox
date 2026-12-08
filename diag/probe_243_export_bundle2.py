@@ -69,9 +69,19 @@ def main() -> int:
             return 1
         # Filament bundle radio: child rect (903,506)-(921,524)
         winutil.real_click_screen(912, 515)
-        time.sleep(0.6)
-        # OK: (1104,711)-(1204,743)
-        winutil.real_click_screen(1154, 727)
+        time.sleep(1.0)
+        # Selecting a type RESIZES the dialog and moves OK/Cancel; re-read
+        # the current button rect instead of reusing the pre-click coords.
+        ok_btn = None
+        for text, rr, _ch in export_util._children_texts(dlg):
+            if (text or "").strip().lower() == "ok":
+                ok_btn = rr
+                break
+        print(f"{LOG} OK rect after radio={ok_btn}")
+        if ok_btn is None:
+            return 1
+        winutil.real_click_screen((ok_btn[0] + ok_btn[2]) // 2,
+                                  (ok_btn[1] + ok_btn[3]) // 2)
         time.sleep(2.0)
         tops = list(m7._visible_toplevels(session.pid))
         print(f"{LOG} tops after OK: {[(c, t, r) for c, t, r, _h in tops]}")
@@ -79,9 +89,7 @@ def main() -> int:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             for cls, title, _r, hwnd in m7._visible_toplevels(session.pid):
-                if hwnd == session.hwnd or cls != "#32770":
-                    continue
-                if "preset bundle" in (title or "").lower():
+                if hwnd == session.hwnd or hwnd == dlg or cls != "#32770":
                     continue
                 if export_util.find_edit(hwnd) is not None:
                     save = (cls, title, hwnd)
