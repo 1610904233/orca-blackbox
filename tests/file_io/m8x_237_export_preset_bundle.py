@@ -237,10 +237,20 @@ def export_filament_zip(session, out_dir: Path):
         return False, None, names
     dlog(f"folder dialog={folder:#x}")
 
-    rect = next((r for c, t, r, h in m7._visible_toplevels(session.pid)
-                 if h == folder), None)
-    if not rect:
+    finfo = None
+    for _ in range(10):
+        finfo = next(((r, h) for c, t, r, h
+                      in m7._visible_toplevels(session.pid)
+                      if c == "#32770"
+                      and "choose a directory" in (t or "").lower()), None)
+        if finfo:
+            break
+        time.sleep(0.2)
+    if not finfo:
+        (ART / "m8x_237_debug.txt").write_text(
+            "folder dialog vanished before geometry\n", encoding="utf-8")
         return False, None, names
+    rect, folder = finfo
     dl, dt, dr, db = rect
     # Measured relative geometry of the standard "Choose a directory" picker:
     # address bar centre (41.6%, 10.7%), Select Folder centre (81.1%, 93.0%).
