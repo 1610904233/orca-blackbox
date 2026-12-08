@@ -246,6 +246,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "TBD",
         "suite": None, "enabled": True,
     },
+    "probe_243_export_bundle2": {
+        "file": "diag/probe_243_export_bundle2.py",
+        "milestone": "m8", "tier": "TBD",
+        "suite": None, "enabled": True,
+    },
     "m8x_228_import_obj": {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #228 已录屏确认
