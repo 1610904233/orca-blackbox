@@ -130,28 +130,39 @@ def main() -> int:
                 if save:
                     break
         if save is None:
-            # Open the Printer Settings page via the measured pencil icon.
+            # Open the Printer settings dialog via the measured pencil icon.
             winutil.real_click_screen(383, 158)
             time.sleep(1.8)
+            tops = list(mixing_util.toplevel(session.pid))
             print(f"{LOG} tops after pencil: "
-                  f"{[(c, t, r) for c, t, r, _h in mixing_util.toplevel(session.pid)]}")
-            import cv2
-            import numpy as np
-            sw, sh, sbgra = winutil.capture_window(session.hwnd)
-            simg = np.frombuffer(sbgra, np.uint8).reshape(sh, sw, 4)[:, :, :3]
-            cv2.imwrite(str(HERE / "artifacts" / "probe237p_settings.png"),
-                        simg)
-            for t, c, r, h, lx, ly in pp.kids(session):
-                if not winutil.user32.IsWindowVisible(h):
-                    continue
-                w, hh = r[2] - r[0], r[3] - r[1]
-                if 8 <= w <= 60 and 8 <= hh <= 40:
-                    tip = m5g.hover_tooltip(session, r)
-                    print(f"{LOG} settings ctl {t!r} {c!r} {r} "
-                          f"local=({lx},{ly}) tip={tip!r}")
-                    if "save" in (tip or "").lower():
-                        save = (r, h, tip)
-                        break
+                  f"{[(c, t, r) for c, t, r, _h in tops]}")
+            dlg = next((h for c, t, r, h in tops
+                        if c == "#32770"
+                        and "printer settings" in (t or "").lower()), None)
+            print(f"{LOG} settings dialog={dlg}")
+            if dlg:
+                kids = list(mixing_util.children(dlg))
+                for t, c, r, h in kids:
+                    print(f"{LOG} settings child {t!r} cls={c!r} {r}")
+                import cv2
+                import numpy as np
+                dw, dh, dbgra = winutil.capture_window(dlg)
+                dimg = np.frombuffer(dbgra, np.uint8).reshape(
+                    dh, dw, 4)[:, :, :3]
+                cv2.imwrite(
+                    str(HERE / "artifacts" / "probe237p_settings_dialog.png"),
+                    dimg)
+                for t, c, r, h in kids:
+                    if not winutil.user32.IsWindowVisible(h):
+                        continue
+                    w, hh = r[2] - r[0], r[3] - r[1]
+                    if 8 <= w <= 60 and 8 <= hh <= 40:
+                        tip = m5g.hover_tooltip(session, r)
+                        print(f"{LOG} settings ctl {t!r} {c!r} {r} "
+                              f"tip={tip!r}")
+                        if "save" in (tip or "").lower():
+                            save = (r, h, tip)
+                            break
         print(f"{LOG} save button={save}")
         if save:
             known = pp.top_dialog_set(session)
