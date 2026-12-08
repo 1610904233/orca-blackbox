@@ -75,6 +75,21 @@ def user_process_presets(datadir: Path):
     return out
 
 
+def user_machine_presets(datadir: Path):
+    out = {}
+    d = datadir / "user" / "default" / "machine"
+    if not d.exists():
+        return out
+    for p in d.glob("*.json"):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if data.get("name"):
+            out[data["name"]] = (data, p)
+    return out
+
+
 def delete_user_presets(datadir: Path):
     d = datadir / "user" / "default" / "filament"
     removed = []
@@ -91,6 +106,16 @@ def delete_user_presets(datadir: Path):
     for name in PROCESS_EXPECTED:
         for ext in (".json", ".info"):
             p = dp / (name + ext)
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed.append(p.name)
+            except OSError as exc:
+                print(f"{LOG} remove {p} failed: {exc!r}")
+    dm = datadir / "user" / "default" / "machine"
+    for name in (MACHINE_NAME,):
+        for ext in (".json", ".info"):
+            p = dm / (name + ext)
             try:
                 if p.exists():
                     p.unlink()
@@ -492,6 +517,58 @@ def create_user_printer_preset(session, datadir: Path):
     return data
 
 
+def _popup_ocr(session, hwnd):
+    import numpy as np
+    from harness import mix_dialog_util as mdu, winutil
+    w, h, bgra = winutil.capture_window(hwnd)
+    img = np.frombuffer(bgra, np.uint8).reshape(h, w, 4)[:, :, :3]
+    try:
+        words = mdu.ocr_words_img(img, scale=3, psm=6)
+    except TypeError:
+        words = mdu.ocr_words_img(img, scale=3)
+    return " ".join(w[0] for w in words), words
+
+
+def open_process_popup(session):
+    from harness import mixing_util, process_panel as pp, winutil
+    r, ch, _txt = pp.find_process_preset_combo(session)
+    if not ch:
+        return None, None
+    known = {h for c, t, pr, h in mixing_util.toplevel(session.pid)}
+    winutil.msg_click_screen((r[0] + r[2]) // 2, (r[1] + r[3]) // 2,
+                             session.hwnd)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        for c, t, pr, h in mixing_util.toplevel(session.pid):
+            if c == "wxWindowNR" and t == "panel" and h not in known:
+                return (pr, h), ch
+        time.sleep(0.2)
+    return None, ch
+
+
+def open_printer_popup(session):
+    import m4h_mixing_templates as m4h
+    pr = m4h.find_printer_combo(session)
+    if not pr:
+        return None, None
+    _txt, r, ch = pr
+    return m4h.open_combo_popup(session, r), ch
+
+
+def close_popup(session):
+    from harness import winutil
+    for _ in range(2):
+        winutil.user32.keybd_event(0x1B, 0, 0, 0)
+        time.sleep(0.08)
+        winutil.user32.keybd_event(0x1B, 0, 2, 0)
+        time.sleep(0.3)
+    try:
+        import m7_common as m7
+        m7.dismiss_menus(session)
+    except Exception:
+        pass
+
+
 def main() -> int:
     import argparse
 
@@ -612,13 +689,16 @@ def main() -> int:
     print(f"{LOG} removed={removed}")
     left_f = user_presets(datadir)
     left_p = user_process_presets(datadir)
+    left_m = user_machine_presets(datadir)
     gone_f = not any(n in left_f for n in EXPECTED)
     gone_p = not any(n in left_p for n in PROCESS_EXPECTED)
-    results["关闭后删除 seed 预设（耗材+工艺）"] = (
-        f"PASS ({len(removed)} files)" if gone_f and gone_p
+    gone_m = MACHINE_NAME not in left_m
+    results["关闭后删除 seed 预设（耗材+工艺+机器）"] = (
+        f"PASS ({len(removed)} files)" if gone_f and gone_p and gone_m
         else f"FAIL (filament={sorted(set(left_f) & set(EXPECTED))}, "
-             f"process={sorted(set(left_p) & set(PROCESS_EXPECTED))})")
-    if not (gone_f and gone_p):
+             f"process={sorted(set(left_p) & set(PROCESS_EXPECTED))}, "
+             f"machine={sorted(set(left_m) & {MACHINE_NAME})})")
+    if not (gone_f and gone_p and gone_m):
         return m7.m7_verdict(results)
 
     # --- session 2: clean boot + import ----------------------------------
@@ -629,13 +709,16 @@ def main() -> int:
         time.sleep(3.0)
         at_boot_f = user_presets(datadir)
         at_boot_p = user_process_presets(datadir)
+        at_boot_m = user_machine_presets(datadir)
         absent_f = not any(n in at_boot_f for n in EXPECTED)
         absent_p = not any(n in at_boot_p for n in PROCESS_EXPECTED)
-        absent = absent_f and absent_p
-        results["s2 启动后预设仍缺失（耗材+工艺）"] = (
+        absent_m = MACHINE_NAME not in at_boot_m
+        absent = absent_f and absent_p and absent_m
+        results["s2 启动后预设仍缺失（耗材+工艺+机器）"] = (
             "PASS" if absent
             else f"FAIL (filament={sorted(set(at_boot_f) & set(EXPECTED))}, "
-                 f"process={sorted(set(at_boot_p) & set(PROCESS_EXPECTED))})")
+                 f"process={sorted(set(at_boot_p) & set(PROCESS_EXPECTED))}, "
+                 f"machine={sorted(set(at_boot_m) & {MACHINE_NAME})})")
         if not absent:
             return m7.m7_verdict(results)
 
@@ -662,6 +745,27 @@ def main() -> int:
         m7.dismiss_menus(session)
         time.sleep(1.0)
 
+        # Same UI evidence for the process and machine preset dropdowns.
+        pop, _ch = open_process_popup(session)
+        ptext = _popup_ocr(session, pop[1])[0] if pop else ""
+        print(f"{LOG} pre-import process popup: {ptext[:300]!r}")
+        absent_proc = (bool(pop) and bool(ptext.strip())
+                       and not any(k in ptext for k in
+                                   ("HF-TEST", "STD-TEST", "FLOW-TEST")))
+        results["s2 导入前 UI 工艺下拉无 HF/STD/FLOW-TEST"] = (
+            "PASS (popup scanned)" if absent_proc
+            else f"FAIL (popup={ptext[:120]!r})")
+        close_popup(session)
+        pop, _ch = open_printer_popup(session)
+        rtext = _popup_ocr(session, pop[1])[0] if pop else ""
+        print(f"{LOG} pre-import printer popup: {rtext[:300]!r}")
+        absent_prn = (bool(pop) and bool(rtext.strip())
+                      and MACHINE_NAME not in rtext)
+        results["s2 导入前 UI 机器下拉无 m8x_237_printer"] = (
+            "PASS (popup scanned)" if absent_prn
+            else f"FAIL (popup={rtext[:120]!r})")
+        close_popup(session)
+
         import m8x_232_import_configs as c232
         imported = c232.import_configs(session, bundle)
         if imported:
@@ -669,30 +773,46 @@ def main() -> int:
         imported_p = c232.import_configs(session, bundle_process)
         if imported_p:
             c232.accept_import_dialog(session)
-        results["文件→导入→导入配置（耗材/工艺）"] = (
-            "PASS" if imported and imported_p
-            else f"FAIL (filament={imported}, process={imported_p})")
-        if not (imported and imported_p):
+        imported_r = c232.import_configs(session, bundle_printer)
+        if imported_r:
+            c232.accept_import_dialog(session)
+        results["文件→导入→导入配置（耗材/工艺/机器）"] = (
+            "PASS" if imported and imported_p and imported_r
+            else f"FAIL (filament={imported}, process={imported_p}, "
+                 f"machine={imported_r})")
+        if not (imported and imported_p and imported_r):
             return m7.m7_verdict(results)
 
         found_f = {}
         found_p = {}
+        found_m = {}
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             found_f = user_presets(datadir)
             found_p = user_process_presets(datadir)
+            found_m = user_machine_presets(datadir)
             if (all(n in found_f for n in EXPECTED)
-                    and all(n in found_p for n in PROCESS_EXPECTED)):
+                    and all(n in found_p for n in PROCESS_EXPECTED)
+                    and MACHINE_NAME in found_m):
                 break
             time.sleep(1.0)
         print(f"{LOG} restored filament={sorted(found_f)}")
         print(f"{LOG} restored process={sorted(found_p)}")
+        print(f"{LOG} restored machine={sorted(found_m)}")
         results["重新导入后耗材预设还原"] = (
             "PASS" if all(n in found_f for n in EXPECTED)
             else f"FAIL (found={sorted(found_f)})")
         results["重新导入后工艺预设还原"] = (
             "PASS" if all(n in found_p for n in PROCESS_EXPECTED)
             else f"FAIL (found={sorted(found_p)})")
+        results["重新导入后机器预设还原"] = (
+            "PASS" if MACHINE_NAME in found_m
+            else f"FAIL (found={sorted(found_m)})")
+        mdata = found_m.get(MACHINE_NAME, ({}, None))[0]
+        results["机器预设参数还原（printable_height）"] = (
+            f"PASS ({mdata.get('printable_height')})"
+            if str(mdata.get("printable_height")) == MACHINE_HEIGHT
+            else f"FAIL ({mdata.get('printable_height')!r})")
         bad_f = {}
         for n, want in before_vals.items():
             got = found_f.get(n, ({}, None))[0].get(
@@ -721,6 +841,23 @@ def main() -> int:
             results["UI 预设列表含还原的 FLOW-TEST"] = (
                 f"PASS ({now})" if "FLOW-TEST" in (now or "")
                 else f"FAIL ({now!r})")
+        pop, _ch = open_process_popup(session)
+        ptext = _popup_ocr(session, pop[1])[0] if pop else ""
+        print(f"{LOG} post-import process popup: {ptext[:400]!r}")
+        hit_proc = any(k in ptext for k in
+                       ("HF-TEST", "STD-TEST", "FLOW-TEST"))
+        results["s2 导入后 UI 工艺下拉含 HF/STD/FLOW-TEST"] = (
+            "PASS (popup scanned)" if hit_proc
+            else f"FAIL (popup={ptext[:160]!r})")
+        close_popup(session)
+        pop, _ch = open_printer_popup(session)
+        rtext = _popup_ocr(session, pop[1])[0] if pop else ""
+        print(f"{LOG} post-import printer popup: {rtext[:400]!r}")
+        hit_prn = MACHINE_NAME in rtext
+        results["s2 导入后 UI 机器下拉含 m8x_237_printer"] = (
+            "PASS (popup scanned)" if hit_prn
+            else f"FAIL (popup={rtext[:160]!r})")
+        close_popup(session)
         results["s2 app alive"] = "PASS" if session.alive() else "FAIL"
     finally:
         session.close()
