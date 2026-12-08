@@ -234,7 +234,7 @@ CASES: dict[str, dict] = {
     "m8x_227_import_stl_binary": {
         "file": "tests/file_io/m8x_227_import_stl_binary.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #227 待录屏确认
+        "suite": "regression", "enabled": True,  # #227 已录屏确认
     },
     "m8x_228_import_obj": {
         "milestone": "m8", "tier": "A",
