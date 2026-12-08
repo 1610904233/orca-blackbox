@@ -517,16 +517,40 @@ def create_user_printer_preset(session, datadir: Path):
     return data
 
 
-def _popup_ocr(session, hwnd):
+def _popup_ocr(session, hwnd, rect=None):
     import numpy as np
     from harness import mix_dialog_util as mdu, winutil
-    w, h, bgra = winutil.capture_window(hwnd)
-    img = np.frombuffer(bgra, np.uint8).reshape(h, w, 4)[:, :, :3]
+    text, words = "", []
     try:
-        words = mdu.ocr_words_img(img, scale=3, psm=6)
-    except TypeError:
-        words = mdu.ocr_words_img(img, scale=3)
-    return " ".join(w[0] for w in words), words
+        w, h, bgra = winutil.capture_window(hwnd)
+        img = np.frombuffer(bgra, np.uint8).reshape(h, w, 4)[:, :, :3]
+        try:
+            words = mdu.ocr_words_img(img, scale=3, psm=6)
+        except TypeError:
+            words = mdu.ocr_words_img(img, scale=3)
+        text = " ".join(w[0] for w in words)
+    except Exception as exc:                               # noqa: BLE001
+        print(f"{LOG} popup capture failed: {exc!r}")
+    if not text.strip() and rect:
+        # SectionedCombo popups (printer preset picker) can render to a
+        # layered/transparent window that PrintWindow captures blank.
+        try:
+            from harness import shot_archive
+            img = shot_archive._screen_bgr()
+            if img is not None:
+                x0, y0, x1, y1 = rect
+                x0 = max(0, x0); y0 = max(0, y0)
+                x1 = min(img.shape[1], x1); y1 = min(img.shape[0], y1)
+                crop = img[y0:y1, x0:x1]
+                try:
+                    words = mdu.ocr_words_img(crop, scale=3, psm=6)
+                except TypeError:
+                    words = mdu.ocr_words_img(crop, scale=3)
+                text = " ".join(w[0] for w in words)
+                print(f"{LOG} screen popup OCR: {text[:200]!r}")
+        except Exception as exc:                           # noqa: BLE001
+            print(f"{LOG} screen popup OCR failed: {exc!r}")
+    return text, words
 
 
 def open_process_popup(session):
@@ -791,7 +815,7 @@ def main() -> int:
         # Same UI evidence for the process and machine preset dropdowns.
         _reset_focus(session)
         pop, _ch = open_process_popup(session)
-        ptext = _popup_ocr(session, pop[1])[0] if pop else ""
+        ptext = _popup_ocr(session, pop[1], pop[0])[0] if pop else ""
         print(f"{LOG} pre-import process popup: {ptext[:300]!r}")
         proc_rows = _process_user_rows(ptext)
         print(f"{LOG} pre-import process user rows={proc_rows}")
@@ -802,7 +826,7 @@ def main() -> int:
         close_popup(session)
         _reset_focus(session)
         pop, _ch = open_printer_popup(session)
-        rtext = _popup_ocr(session, pop[1])[0] if pop else ""
+        rtext = _popup_ocr(session, pop[1], pop[0])[0] if pop else ""
         print(f"{LOG} pre-import printer popup: {rtext[:300]!r}")
         absent_prn = (bool(pop) and bool(rtext.strip())
                       and MACHINE_NAME not in rtext)
@@ -889,7 +913,7 @@ def main() -> int:
                 else f"FAIL ({now!r})")
         _reset_focus(session)
         pop, _ch = open_process_popup(session)
-        ptext = _popup_ocr(session, pop[1])[0] if pop else ""
+        ptext = _popup_ocr(session, pop[1], pop[0])[0] if pop else ""
         print(f"{LOG} post-import process popup: {ptext[:400]!r}")
         proc_rows = _process_user_rows(ptext)
         hit_proc = proc_rows >= 3
@@ -900,7 +924,7 @@ def main() -> int:
         close_popup(session)
         _reset_focus(session)
         pop, _ch = open_printer_popup(session)
-        rtext = _popup_ocr(session, pop[1])[0] if pop else ""
+        rtext = _popup_ocr(session, pop[1], pop[0])[0] if pop else ""
         print(f"{LOG} post-import printer popup: {rtext[:400]!r}")
         hit_prn = MACHINE_NAME in rtext
         results["s2 导入后 UI 机器下拉含 m8x_237_printer"] = (
