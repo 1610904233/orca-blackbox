@@ -237,116 +237,54 @@ def export_filament_zip(session, out_dir: Path):
         return False, None, names
     dlog(f"folder dialog={folder:#x}")
 
-    kids = export_util._children_texts(folder)
-    edits = [(r, h) for t, r, h in kids
-             if winutil.window_class(h) == "Edit"]
-    edits.sort(key=lambda x: x[0][1])
-    dbg = [f"folder={folder:#x}",
-           "children=" + repr([(t, winutil.window_class(h), r)
-                               for t, r, h in kids]),
-           "edits=" + repr([(r, h) for r, h in edits])]
-    print(f"{LOG} folder edits={[(r, h) for r, h in edits]}")
-    if not edits:
-        (ART / "m8x_237_debug.txt").write_text("\n".join(dbg),
-                                               encoding="utf-8")
+    rect = next((r for c, t, r, h in m7._visible_toplevels(session.pid)
+                 if h == folder), None)
+    if not rect:
         return False, None, names
-    sel = next((r for t, r, _h in kids
-                if "select folder" in (t or "").lower()), None)
-    if sel is None:
-        # Native picker controls are not always enumerated on the first pass;
-        # retry before giving up, then fall back to the measured geometry.
-        for _ in range(10):
-            time.sleep(0.2)
-            kids = export_util._children_texts(folder)
-            sel = next((r for t, r, _h in kids
-                        if "select folder" in (t or "").lower()), None)
-            if sel is not None:
-                break
-    if sel is None:
-        sel = (1492, 911, 1603, 937)   # measured "Select Folder" geometry
-        dbg.append("Select Folder text missing; using measured geometry")
-    scx, scy = (sel[0] + sel[2]) // 2, (sel[1] + sel[3]) // 2
-
-    def _poll_new(deadline_s=20.0):
-        end = time.monotonic() + deadline_s
-        found = None
-        while time.monotonic() < end:
-            cands = []
-            for d, before_set in ((out_dir, before), (ART, before_art)):
-                cands += [p for p in d.glob("*")
-                          if p.is_file() and p.name not in before_set
-                          and p.stat().st_mtime >= t0 - 2]
-            if cands:
-                found = max(cands, key=lambda p: p.stat().st_mtime)
-                if found.stat().st_size > 0:
-                    break
-            time.sleep(0.5)
-        return found
-
-    def press_combo(vk):
-        winutil.user32.keybd_event(0x11, 0, 0, 0)   # Ctrl down
-        time.sleep(0.05)
-        winutil.user32.keybd_event(vk, 0, 0, 0)
-        time.sleep(0.05)
-        winutil.user32.keybd_event(vk, 0, 2, 0)
-        time.sleep(0.05)
-        winutil.user32.keybd_event(0x11, 0, 2, 0)   # Ctrl up
-        time.sleep(0.2)
-
-    # Attempt 0: the address-bar Edit is sometimes not enumerated; click its
-    # measured position, select-all + paste the target dir, Enter, Select
-    # Folder. (Measured: the bottom "Folder:" edit rejects a full path.)
-    winutil.real_click_screen(1167, 480)   # address bar (938..1397 x 472..489)
+    dl, dt, dr, db = rect
+    # Measured relative geometry of the standard "Choose a directory" picker:
+    # address bar centre (41.6%, 10.7%), Select Folder centre (81.1%, 93.0%).
+    ax = dl + int((dr - dl) * 0.416)
+    ay = dt + int((db - dt) * 0.107)
+    sx = dl + int((dr - dl) * 0.811)
+    sy = dt + int((db - dt) * 0.930)
+    dbg = [f"folder={folder:#x} rect={rect} addr=({ax},{ay}) "
+           f"select=({sx},{sy})"]
+    # Click the address bar (its Edit is not always enumerable), replace the
+    # text with the target directory, navigate, then Select Folder.
+    winutil.real_click_screen(ax, ay)
     time.sleep(0.4)
-    press_combo(0x41)   # Ctrl+A
+    winutil.user32.keybd_event(0x11, 0, 0, 0)   # Ctrl down
+    winutil.user32.keybd_event(0x41, 0, 0, 0)   # A
+    winutil.user32.keybd_event(0x41, 0, 2, 0)
+    winutil.user32.keybd_event(0x11, 0, 2, 0)
+    time.sleep(0.2)
     winutil.set_clipboard_text(str(out_dir))
-    press_combo(0x56)   # Ctrl+V
+    winutil.user32.keybd_event(0x11, 0, 0, 0)
+    winutil.user32.keybd_event(0x56, 0, 0, 0)   # V
+    winutil.user32.keybd_event(0x56, 0, 2, 0)
+    winutil.user32.keybd_event(0x11, 0, 2, 0)
     time.sleep(0.3)
-    winutil.user32.keybd_event(0x0D, 0, 0, 0)
+    winutil.user32.keybd_event(0x0D, 0, 0, 0)   # Enter navigates
     time.sleep(0.08)
     winutil.user32.keybd_event(0x0D, 0, 2, 0)
     time.sleep(1.8)
-    kids2 = export_util._children_texts(folder)
-    sel2 = next((r for t, r, _h in kids2
-                 if "select folder" in (t or "").lower()), None)
-    if sel2 is None:
-        sel2 = sel
-    winutil.real_click_screen((sel2[0] + sel2[2]) // 2,
-                              (sel2[1] + sel2[3]) // 2)
+    winutil.real_click_screen(sx, sy)
     time.sleep(2.0)
-    zip_path = _poll_new(20.0)
-    dbg.append(f"after click-address/paste: zip={zip_path}")
-    (ART / "m8x_237_debug.txt").write_text("\n".join(dbg), encoding="utf-8")
-    if zip_path is not None:
-        if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
-            winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
-        print(f"{LOG} exported zip={zip_path} size="
-              f"{zip_path.stat().st_size}")
-        return True, zip_path, names
-
-    # Address-bar navigation (the top Edit) then Select Folder; the bottom
-    # "Folder:" edit rejects full paths on this dialog.
-    addr = edits[0][1]
-    winutil.select_all(addr)
-    winutil.msg_text(addr, str(out_dir))
-    winutil.user32.keybd_event(0x0D, 0, 0, 0)
-    time.sleep(0.08)
-    winutil.user32.keybd_event(0x0D, 0, 2, 0)
-    time.sleep(1.8)
-    dbg.append(f"address set -> {out_dir}")
-    winutil.real_click_screen(scx, scy)
-    time.sleep(2.0)
-    zip_path = _poll_new(20.0)
-    dbg.append(f"after address+select: zip={zip_path}")
-    if zip_path is None and len(edits) > 1:
-        fed = edits[-1][1]
-        winutil.select_all(fed)
-        winutil.msg_text(fed, str(out_dir))
-        time.sleep(0.6)
-        winutil.real_click_screen(scx, scy)
-        time.sleep(2.0)
-        zip_path = _poll_new(15.0)
-        dbg.append(f"after folder-edit+select: zip={zip_path}")
+    end = time.monotonic() + 20
+    zip_path = None
+    while time.monotonic() < end:
+        cands = []
+        for d, before_set in ((out_dir, before), (ART, before_art)):
+            cands += [p2 for p2 in d.glob("*")
+                      if p2.is_file() and p2.name not in before_set
+                      and p2.stat().st_mtime >= t0 - 2]
+        if cands:
+            zip_path = max(cands, key=lambda p2: p2.stat().st_mtime)
+            if zip_path.stat().st_size > 0:
+                break
+        time.sleep(0.5)
+    dbg.append(f"fast path zip={zip_path}")
     if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
         winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
     (ART / "m8x_237_debug.txt").write_text("\n".join(dbg), encoding="utf-8")
