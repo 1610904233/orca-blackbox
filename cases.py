@@ -231,6 +231,11 @@ CASES: dict[str, dict] = {
     "m8x_218": _r("m8", "A"),   # #218 温度塔默认区间（6 组耗材映射，11-13 新增）
     "m8x_221": _r("m8", "A"),   # #221 PA 划线模式（Print numbers 勾选可编辑，11-13 新增）
     "m8x_222": _r("m8", "A"),   # #222 PA V 形模式（Print numbers 勾选禁用，11-13 新增）
+    "m8x_227_import_stl_binary": {
+        "file": "tests/file_io/m8x_227_import_stl_binary.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #227 待录屏确认
+    },
     "m8x_228_import_obj": {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #228 已录屏确认
