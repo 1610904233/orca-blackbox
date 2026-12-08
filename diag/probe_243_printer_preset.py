@@ -72,17 +72,30 @@ def main() -> int:
             words = mdu.ocr_words_img(pimg, scale=3)
             print(f"{LOG} bed popup words: "
                   f"{[(w[0], w[1], w[2]) for w in words][:40]}")
-            target = next((w for w in words
-                           if "plate" in w[0].lower()
-                           and "textured" not in w[0].lower()), None)
-            if target is None:
-                print(f"{LOG} no alternate bed type found")
+            rows = {}
+            for w in words:
+                rows.setdefault(round(w[2] / 10) * 10, []).append(w)
+            for ry, ws in sorted(rows.items()):
+                print(f"{LOG} bed row y={ry}: "
+                      f"{' '.join(x[0] for x in sorted(ws, key=lambda z: z[1]))}")
+            pick = next((ry for ry, ws in sorted(rows.items())
+                         if any(k in " ".join(x[0] for x in ws).lower()
+                                for k in ("smooth", "graphic"))), None)
+            if pick is None:
+                print(f"{LOG} no alternate bed type row")
             else:
-                bx = pop[2][0] + target[1] + target[3] // 2
-                by = pop[2][1] + target[2] + target[4] // 2
-                print(f"{LOG} select bed type {target[0]!r} at ({bx},{by})")
+                bx = pop[2][0] + 100
+                by = pop[2][1] + pick + 10
+                print(f"{LOG} select alternate bed row y={pick} at ({bx},{by})")
                 winutil.real_click_screen(bx, by)
                 time.sleep(1.5)
+                import cv2
+                import numpy as np
+                sw, sh, sbgra = winutil.capture_window(session.hwnd)
+                simg = np.frombuffer(sbgra, np.uint8).reshape(sh, sw, 4)[:, :, :3]
+                cv2.imwrite(str(HERE / "artifacts" / "probe237p_after_bed.png"),
+                            simg)
+                print(f"{LOG} snapped after_bed.png")
 
         # 2) dump the printer row and find the save button by tooltip
         cands = []
@@ -102,6 +115,43 @@ def main() -> int:
             if "save" in tip.lower():
                 save = (r, h, tip)
                 break
+        if save is None:
+            # Owner-drawn printer-row icons have no child HWND; hover a grid
+            # around the preset row and read the app tooltip.
+            for gx in range(280, 426, 20):
+                for gy in range(135, 181, 12):
+                    tip = m5g.hover_tooltip(
+                        session, (gx, gy, gx + 18, gy + 18))
+                    if tip:
+                        print(f"{LOG} hover ({gx},{gy}) tip={tip!r}")
+                    if "save" in (tip or "").lower():
+                        save = ((gx, gy, gx + 18, gy + 18), 0, tip)
+                        break
+                if save:
+                    break
+        if save is None:
+            # Open the Printer Settings page via the measured pencil icon.
+            winutil.real_click_screen(383, 158)
+            time.sleep(1.8)
+            print(f"{LOG} tops after pencil: "
+                  f"{[(c, t, r) for c, t, r, _h in mixing_util.toplevel(session.pid)]}")
+            import cv2
+            import numpy as np
+            sw, sh, sbgra = winutil.capture_window(session.hwnd)
+            simg = np.frombuffer(sbgra, np.uint8).reshape(sh, sw, 4)[:, :, :3]
+            cv2.imwrite(str(HERE / "artifacts" / "probe237p_settings.png"),
+                        simg)
+            for t, c, r, h, lx, ly in pp.kids(session):
+                if not winutil.user32.IsWindowVisible(h):
+                    continue
+                w, hh = r[2] - r[0], r[3] - r[1]
+                if 8 <= w <= 60 and 8 <= hh <= 40:
+                    tip = m5g.hover_tooltip(session, r)
+                    print(f"{LOG} settings ctl {t!r} {c!r} {r} "
+                          f"local=({lx},{ly}) tip={tip!r}")
+                    if "save" in (tip or "").lower():
+                        save = (r, h, tip)
+                        break
         print(f"{LOG} save button={save}")
         if save:
             known = pp.top_dialog_set(session)
