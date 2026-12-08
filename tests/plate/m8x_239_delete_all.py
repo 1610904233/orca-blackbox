@@ -52,9 +52,20 @@ def main() -> int:
         if not results["初始模型载入"].startswith("PASS"):
             return m7.m7_verdict(results)
 
-        # 2) add a second object (bed menu Add Primitive, toolbar fallback)
+        # 2) add a second object (bed menu Add Primitive, toolbar fallback).
+        # The shared op_add_primitive gate is +0.1pp; the second 20mm cube in
+        # this view grows only ~0.08pp (measured 0.210%->0.290%), so use the
+        # blob increment as the second signal.
         frac1 = frac
-        added = m7.op_add_primitive(session, "cube")
+        blobs_before = blobs
+        added = m7.context_click_row(
+            session, "bed", "cube", via="Add Primitive",
+            success_fn=lambda: (m7.model_colored_frac(session)
+                                > frac1 + 0.0003
+                                or m7.blob_count(session) > blobs_before),
+            label="add-cube2")
+        if not added:
+            added = m7.add_primitive_via_toolbar(session, "cube")
         time.sleep(1.5)
         frac2 = m7.model_colored_frac(session)
         blobs2 = m7.blob_count(session)
