@@ -142,10 +142,15 @@ def main() -> int:
                     and b"; HEADER_BLOCK_END" in data and b"G28" in data)
         results["起始 G-code（HEADER + G28）"] = (
             "PASS" if start_ok else "FAIL (header/home marker missing)")
-        end_hits = [m for m in (b"M104 S0", b"M140 S0", b"M84") if m in data]
-        results["结束 G-code（M104/M140/M84）"] = (
-            f"PASS ({len(end_hits)}/3)" if len(end_hits) >= 2
-            else f"FAIL ({len(end_hits)}/3)")
+        # 2.5.0/Snapmaker 结束段是宏式 G-code：PRINT_END / TIMELAPSE_STOP /
+        # M73 P100 R0 / EXECUTABLE_BLOCK_END（M104/M140/M84 只出现在配置块
+        # 的 machine_end_gcode 模板文本里，不是实际执行段）。
+        end_hits = [m for m in (b"PRINT_END", b"TIMELAPSE_STOP",
+                                b"M73 P100", b"; EXECUTABLE_BLOCK_END")
+                    if m in data]
+        results["结束 G-code（PRINT_END/EXECUTABLE_BLOCK_END）"] = (
+            f"PASS ({len(end_hits)}/4)" if len(end_hits) >= 3
+            else f"FAIL ({len(end_hits)}/4)")
 
         # 5) 层命令连续：LAYER_CHANGE 数 == 头部 total layer number，
         #    且 ;Z: 高度序列非降
