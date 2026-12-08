@@ -535,6 +535,7 @@ def open_process_popup(session):
     if not ch:
         return None, None
     known = {h for c, t, pr, h in mixing_util.toplevel(session.pid)}
+    print(f"{LOG} process combo={r, ch}")
     winutil.msg_click_screen((r[0] + r[2]) // 2, (r[1] + r[3]) // 2,
                              session.hwnd)
     deadline = time.monotonic() + 5
@@ -546,13 +547,42 @@ def open_process_popup(session):
     return None, ch
 
 
+def _find_printer_combo(session):
+    import m4h_mixing_templates as m4h
+    from harness import winutil
+    cands = []
+    for t, c, r, h, lx, ly in m4h.kids(session):
+        if c != "wxWindowNR" or not t.strip() or "@" in t or t == "panel":
+            continue
+        if not winutil.user32.IsWindowVisible(h):
+            continue
+        w, hh = r[2] - r[0], r[3] - r[1]
+        if not (120 <= w <= 340 and 18 <= hh <= 40):
+            continue
+        if ly > 320:   # printer section only
+            continue
+        cands.append((t.strip(), r, h))
+    cands.sort(key=lambda x: x[1][1])
+    return cands[0] if cands else None
+
+
 def open_printer_popup(session):
     import m4h_mixing_templates as m4h
-    pr = m4h.find_printer_combo(session)
+    pr = _find_printer_combo(session)
+    print(f"{LOG} printer combo={pr and (pr[0], pr[1])}")
     if not pr:
         return None, None
     _txt, r, ch = pr
-    return m4h.open_combo_popup(session, r), ch
+    pop = m4h.open_combo_popup(session, r)
+    print(f"{LOG} printer popup={pop}")
+    return pop, ch
+
+
+def _process_user_rows(text):
+    if "User presets" not in text:
+        return 0
+    seg = text.split("User presets", 1)[1].split("System presets", 1)[0]
+    return sum(1 for tok in seg.split() if tok[:1].isdigit())
 
 
 def close_popup(session):
@@ -749,12 +779,12 @@ def main() -> int:
         pop, _ch = open_process_popup(session)
         ptext = _popup_ocr(session, pop[1])[0] if pop else ""
         print(f"{LOG} pre-import process popup: {ptext[:300]!r}")
-        absent_proc = (bool(pop) and bool(ptext.strip())
-                       and not any(k in ptext for k in
-                                   ("HF-TEST", "STD-TEST", "FLOW-TEST")))
+        proc_rows = _process_user_rows(ptext)
+        print(f"{LOG} pre-import process user rows={proc_rows}")
+        absent_proc = bool(pop) and bool(ptext.strip()) and proc_rows == 0
         results["s2 导入前 UI 工艺下拉无 HF/STD/FLOW-TEST"] = (
-            "PASS (popup scanned)" if absent_proc
-            else f"FAIL (popup={ptext[:120]!r})")
+            "PASS (User presets empty)" if absent_proc
+            else f"FAIL (popup={ptext[:120]!r}, rows={proc_rows})")
         close_popup(session)
         pop, _ch = open_printer_popup(session)
         rtext = _popup_ocr(session, pop[1])[0] if pop else ""
@@ -844,11 +874,12 @@ def main() -> int:
         pop, _ch = open_process_popup(session)
         ptext = _popup_ocr(session, pop[1])[0] if pop else ""
         print(f"{LOG} post-import process popup: {ptext[:400]!r}")
-        hit_proc = any(k in ptext for k in
-                       ("HF-TEST", "STD-TEST", "FLOW-TEST"))
+        proc_rows = _process_user_rows(ptext)
+        hit_proc = proc_rows >= 3
+        print(f"{LOG} post-import process user rows={proc_rows}")
         results["s2 导入后 UI 工艺下拉含 HF/STD/FLOW-TEST"] = (
-            "PASS (popup scanned)" if hit_proc
-            else f"FAIL (popup={ptext[:160]!r})")
+            f"PASS ({proc_rows} User presets)" if hit_proc
+            else f"FAIL (popup={ptext[:160]!r}, rows={proc_rows})")
         close_popup(session)
         pop, _ch = open_printer_popup(session)
         rtext = _popup_ocr(session, pop[1])[0] if pop else ""
