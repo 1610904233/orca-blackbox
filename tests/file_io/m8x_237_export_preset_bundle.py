@@ -351,6 +351,7 @@ def main() -> int:
     import argparse
 
     import m7_common as m7
+    from harness import winutil
     from m3_common import add_common_args, boot_session
 
     ap = add_common_args(argparse.ArgumentParser(), default_model=None)
@@ -427,6 +428,29 @@ def main() -> int:
             else f"FAIL (restored={sorted(set(at_boot) & set(EXPECTED))})")
         if not absent:
             return m7.m7_verdict(results)
+
+        # UI evidence for the recording: the picker is scanned end-to-end and
+        # FLOW-TEST must be absent after the file deletion. This is the visual
+        # counterpart of the datadir check above.
+        import m8_common as m8
+        pre_ui = m8.switch_filament_preset(session, 1, "FLOW-TEST", tries=2)
+        print(f"{LOG} pre-import picker scan -> {pre_ui!r}")
+        if not pre_ui:
+            results["s2 导入前 UI 下拉无 FLOW-TEST"] = (
+                "FAIL (picker/combo not found)")
+        elif "FLOW-TEST" in pre_ui:
+            results["s2 导入前 UI 下拉无 FLOW-TEST"] = (
+                f"FAIL (found {pre_ui!r})")
+        else:
+            results["s2 导入前 UI 下拉无 FLOW-TEST"] = (
+                f"PASS (picker scanned, current={pre_ui!r})")
+        for _ in range(2):
+            winutil.user32.keybd_event(0x1B, 0, 0, 0)
+            time.sleep(0.08)
+            winutil.user32.keybd_event(0x1B, 0, 2, 0)
+            time.sleep(0.3)
+        m7.dismiss_menus(session)
+        time.sleep(1.0)
 
         import m8x_232_import_configs as c232
         imported = c232.import_configs(session, bundle)
