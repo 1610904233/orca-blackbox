@@ -66,6 +66,21 @@ def export_states(session):
     return out
 
 
+def switch_to_prepare(session):
+    """Slicing switches the app to Preview; the topbar File offsets only
+    work on Prepare. Click the frame's Prepare tab (same recipe as m8x_217)."""
+    from harness import export_util, winutil
+    for t, r, h in export_util._children_texts(session.hwnd):
+        if t.strip().lower() == "prepare":
+            cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+            winutil.real_click_screen(cx, cy)
+            time.sleep(2.0)
+            print(f"{LOG} switched to Prepare @({cx},{cy})")
+            return True
+    print(f"{LOG} Prepare tab not found")
+    return False
+
+
 def state_for(rows, needle):
     for label, st in rows.items():
         if needle in label.lower():
@@ -125,6 +140,11 @@ def main() -> int:
 
         # slice
         if not m7.op_slice(session, results, key="切片完成"):
+            return m7.m7_verdict(results)
+
+        prep_ok = switch_to_prepare(session)
+        results["切片后切回 Prepare"] = "PASS" if prep_ok else "FAIL"
+        if not prep_ok:
             return m7.m7_verdict(results)
 
         after = export_states(session)
