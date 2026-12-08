@@ -274,6 +274,48 @@ def export_filament_zip(session, out_dir: Path):
             time.sleep(0.5)
         return found
 
+    def press_combo(vk):
+        winutil.user32.keybd_event(0x11, 0, 0, 0)   # Ctrl down
+        time.sleep(0.05)
+        winutil.user32.keybd_event(vk, 0, 0, 0)
+        time.sleep(0.05)
+        winutil.user32.keybd_event(vk, 0, 2, 0)
+        time.sleep(0.05)
+        winutil.user32.keybd_event(0x11, 0, 2, 0)   # Ctrl up
+        time.sleep(0.2)
+
+    # Attempt 0: Ctrl+L focuses the address bar even when its Edit is not
+    # enumerated; paste the target dir from the clipboard, Enter, then Select
+    # Folder. (Measured: the bottom "Folder:" edit rejects a full path.)
+    winutil.force_set_foreground(folder)
+    time.sleep(0.3)
+    press_combo(0x4C)   # Ctrl+L
+    time.sleep(0.4)
+    winutil.set_clipboard_text(str(out_dir))
+    press_combo(0x56)   # Ctrl+V
+    time.sleep(0.3)
+    winutil.user32.keybd_event(0x0D, 0, 0, 0)
+    time.sleep(0.08)
+    winutil.user32.keybd_event(0x0D, 0, 2, 0)
+    time.sleep(1.8)
+    kids2 = export_util._children_texts(folder)
+    sel2 = next((r for t, r, _h in kids2
+                 if "select folder" in (t or "").lower()), None)
+    if sel2 is not None:
+        winutil.real_click_screen((sel2[0] + sel2[2]) // 2,
+                                  (sel2[1] + sel2[3]) // 2)
+        time.sleep(2.0)
+    zip_path = _poll_new(20.0)
+    dbg.append(f"after ctrl+L paste: zip={zip_path}")
+    if zip_path is not None:
+        if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
+            winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
+        (ART / "m8x_237_debug.txt").write_text("\n".join(dbg),
+                                               encoding="utf-8")
+        print(f"{LOG} exported zip={zip_path} size="
+              f"{zip_path.stat().st_size}")
+        return True, zip_path, names
+
     # Address-bar navigation (the top Edit) then Select Folder; the bottom
     # "Folder:" edit rejects full paths on this dialog.
     addr = edits[0][1]
