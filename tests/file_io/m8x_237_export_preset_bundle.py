@@ -39,6 +39,8 @@ PROCESS_EXPECTED = {
     "0.20mm Standard @Snapmaker U1 (0.4 nozzle) - STD-TEST": ["60", "50"],
     "0.24mm Standard @Snapmaker U1 (0.4 nozzle) - FLOW-TEST": ["60"],
 }
+MACHINE_NAME = "m8x_237_printer"
+MACHINE_HEIGHT = "250.00"
 
 
 def user_presets(datadir: Path):
@@ -401,6 +403,92 @@ def bundle_json_dicts(path: Path):
     return out
 
 
+def create_user_printer_preset(session, datadir: Path):
+    """Change Printable height (machine value) and save it as a USER printer
+    preset via the Printer settings dialog's "Save current Machine" floppy.
+
+    Measured 12-08 on the 1920x1032 maximized window:
+      pencil (383,158) -> #32770 'Printer settings'
+      Printable height Edit ~ (872,347); save icon (1184,272)
+      Save preset dialog -> name + User Preset + OK.
+    """
+    import m5g_preset_manage as m5g
+    from harness import mix_dialog_util as mdu
+    from harness import mixing_util, winutil
+
+    winutil.real_click_screen(383, 158)
+    time.sleep(1.5)
+    dlg = next((h for c, t, r, h in mixing_util.toplevel(session.pid)
+                if c == "#32770"
+                and "printer settings" in (t or "").lower()), None)
+    if not dlg:
+        print(f"{LOG} printer settings dialog not found")
+        return None
+    winutil.force_set_foreground(dlg)
+    time.sleep(0.3)
+    # Printable height -> 250.00
+    winutil.real_click_with_foreground(dlg, 872, 347)
+    time.sleep(0.3)
+    mdu._send_keys([(0x11, False), (0x41, False), (0x41, True),
+                    (0x11, True)])
+    mdu._send_keys([(0x2E, False), (0x2E, True)])
+    time.sleep(0.2)
+    mdu._send_chars(MACHINE_HEIGHT)
+    time.sleep(0.3)
+    mdu._send_keys([(0x0D, False), (0x0D, True)])
+    time.sleep(1.0)
+    # Save current Machine (floppy in the settings dialog top bar)
+    winutil.real_click_with_foreground(dlg, 1184, 272)
+    time.sleep(1.2)
+    sdlg = next((h for c, t, r, h in mixing_util.toplevel(session.pid)
+                 if c == "#32770"
+                 and "save preset" in (t or "").lower()), None)
+    if not sdlg:
+        print(f"{LOG} save preset dialog not found")
+        return None
+    er, eh = m5g.dialog_edit(sdlg)
+    if not eh:
+        print(f"{LOG} save preset name edit not found")
+        return None
+    winutil.force_set_foreground(sdlg)
+    m5g.real_click(er)
+    time.sleep(0.3)
+    mdu._send_keys([(0x11, False), (0x41, False), (0x41, True),
+                    (0x11, True)])
+    mdu._send_keys([(0x2E, False), (0x2E, True)])
+    time.sleep(0.2)
+    mdu._send_chars(MACHINE_NAME)
+    time.sleep(0.4)
+    rr, _rh = m5g.dialog_child_exact(sdlg, "User Preset")
+    if rr:
+        m5g.real_click(rr)
+        time.sleep(0.5)
+    okr, _okh = m5g.dialog_child_exact(sdlg, "OK")
+    if not okr:
+        print(f"{LOG} save preset OK not found")
+        return None
+    m5g.real_click(okr)
+    time.sleep(2.0)
+    # Close the Printer settings dialog (Cancel or ESC).
+    cancel = next(((t, r) for t, c, r, h in mixing_util.children(dlg)
+                   if (t or "").strip().lower() == "cancel"), None)
+    if cancel:
+        m5g.real_click(cancel[1])
+    else:
+        winutil.user32.keybd_event(0x1B, 0, 0, 0)
+        time.sleep(0.08)
+        winutil.user32.keybd_event(0x1B, 0, 2, 0)
+    time.sleep(1.0)
+    mp = datadir / "user" / "default" / "machine" / f"{MACHINE_NAME}.json"
+    if not mp.exists():
+        print(f"{LOG} machine preset json missing: {mp}")
+        return None
+    data = json.loads(mp.read_text(encoding="utf-8", errors="replace"))
+    print(f"{LOG} machine preset={MACHINE_NAME} keys={sorted(data)}")
+    print(f"{LOG} machine json={json.dumps(data, ensure_ascii=False)[:400]}")
+    return data
+
+
 def main() -> int:
     import argparse
 
@@ -433,6 +521,13 @@ def main() -> int:
             f"PASS ({len(EXPECTED)} presets)" if not missing
             else f"FAIL (missing={missing})")
         if not missing:
+            machine = create_user_printer_preset(session, datadir)
+            results["用户机器预设（Printable height=250）"] = (
+                f"PASS ({MACHINE_NAME})" if machine else "FAIL")
+            if not machine:
+                results["s1 app alive"] = (
+                    "PASS" if session.alive() else "FAIL")
+                return m7.m7_verdict(results)
             before_vals = {
                 n: seeded[n][0].get("filament_max_volumetric_speed")
                 for n in EXPECTED}
@@ -475,10 +570,10 @@ def main() -> int:
                     else f"FAIL (names={sorted(in_p)}, vals_ok={p_vals})")
 
             ok_r, bundle_printer, names_r = export_filament_zip(
-                session, OUT_DIR / "printer",
-                "Printer config bundle(.orca_printer)", select_all=False)
-            results["导出对话框含 Printer config bundle(.orca_printer)"] = (
-                "PASS" if any("printer config bundle" in n.lower()
+                session, OUT_DIR / "printer", "Printer presets(.zip)",
+                select_all=False)
+            results["导出对话框含 Printer presets(.zip)"] = (
+                "PASS" if any("printer presets" in n.lower()
                               for n in names_r)
                 else f"FAIL ({names_r})")
             results["机器配置包生成"] = (
@@ -491,10 +586,14 @@ def main() -> int:
                            if d.get("name") or d.get("printer_model")]
                 enames = sorted(str(d.get("name") or d.get("printer_model"))
                                 for _n, d in entries)
+                hit = next(((n, d) for n, d in entries
+                            if d.get("name") == MACHINE_NAME), None)
+                blob = json.dumps(hit[1]) if hit else ""
                 print(f"{LOG} printer bundle entries={enames}")
-                results["机器配置包含打印机预设"] = (
-                    f"PASS ({len(enames)})" if enames
-                    else "FAIL (empty)")
+                print(f"{LOG} machine preset in bundle={blob[:300]!r}")
+                results["机器配置包含用户打印机预设/数值"] = (
+                    f"PASS ({MACHINE_NAME}, 250mm)" if hit and "250" in blob
+                    else f"FAIL (entries={enames})")
         results["s1 app alive"] = "PASS" if session.alive() else "FAIL"
     finally:
         session.close()
