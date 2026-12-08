@@ -34,6 +34,11 @@ EXPECTED = {
     "Snapmaker PLA SnapSpeed @U1 - HF-TEST": ["20", "30"],
     "Snapmaker PLA SnapSpeed @U1 - STD-TEST": ["30", "40"],
 }
+PROCESS_EXPECTED = {
+    "0.20mm Standard @Snapmaker U1 (0.4 nozzle) - HF-TEST": ["50", "60"],
+    "0.20mm Standard @Snapmaker U1 (0.4 nozzle) - STD-TEST": ["60", "50"],
+    "0.24mm Standard @Snapmaker U1 (0.4 nozzle) - FLOW-TEST": ["60"],
+}
 
 
 def user_presets(datadir: Path):
@@ -53,12 +58,37 @@ def user_presets(datadir: Path):
     return out
 
 
+def user_process_presets(datadir: Path):
+    out = {}
+    d = datadir / "user" / "default" / "process"
+    if not d.exists():
+        return out
+    for p in d.glob("*.json"):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if data.get("name"):
+            out[data["name"]] = (data, p)
+    return out
+
+
 def delete_user_presets(datadir: Path):
     d = datadir / "user" / "default" / "filament"
     removed = []
     for name in EXPECTED:
         for ext in (".json", ".info"):
             p = d / (name + ext)
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed.append(p.name)
+            except OSError as exc:
+                print(f"{LOG} remove {p} failed: {exc!r}")
+    dp = datadir / "user" / "default" / "process"
+    for name in PROCESS_EXPECTED:
+        for ext in (".json", ".info"):
+            p = dp / (name + ext)
             try:
                 if p.exists():
                     p.unlink()
@@ -158,7 +188,9 @@ def open_export_dialog(session):
     return None
 
 
-def export_filament_zip(session, out_dir: Path):
+def export_filament_zip(session, out_dir: Path,
+                        type_label="Filament presets(.zip)",
+                        select_all=True):
     import m7_common as m7
     from harness import export_util, winutil
 
@@ -184,24 +216,26 @@ def export_filament_zip(session, out_dir: Path):
     names = [t for t, _r, _h in kids if t]
     dlog(f"dialog texts={names}")
     label = next(((t, r) for t, r, _h in kids
-                  if "filament presets" in (t or "").lower()), None)
+                  if type_label.lower() in (t or "").lower()), None)
     if label is None:
-        dlog("filament presets label missing")
+        dlog(f"{type_label} label missing")
         return False, None, names
     lr = label[1]
     dlog(f"label={label[0]!r} rect={lr}")
     winutil.real_click_screen(lr[0] - 14, (lr[1] + lr[3]) // 2)
     time.sleep(1.0)
     kids = export_util._children_texts(dlg)
-    group = next(((t, r) for t, r, _h in kids
-                  if "snapmaker pla snapspeed" in (t or "").lower()), None)
-    if group is not None:
-        gr = group[1]
-        dlog(f"group={group[0]!r} rect={gr}")
-        winutil.real_click_screen(gr[0] - 15, (gr[1] + gr[3]) // 2)
-        time.sleep(0.8)
-    else:
-        dlog("preset group row missing")
+    # Every preset row carries an owner-drawn checkbox (~18px) below the
+    # radio block. Select all of them (filament/process) or just the first
+    # (printer) to keep the export small.
+    boxes = [r for t, r, h in kids
+             if winutil.window_class(h) == "Button"
+             and 15 <= (r[2] - r[0]) <= 22 and r[1] >= 700]
+    dlog(f"preset checkboxes={boxes}")
+    for r in (boxes if select_all else boxes[:1]):
+        winutil.real_click_screen((r[0] + r[2]) // 2,
+                                  (r[1] + r[3]) // 2)
+        time.sleep(0.5)
     kids = export_util._children_texts(dlg)
     okb = next((r for t, r, _h in kids if (t or "").strip().lower() == "ok"),
                None)
@@ -347,6 +381,25 @@ def bundle_presets(path: Path):
     return out
 
 
+def bundle_json_dicts(path: Path):
+    out = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if not n.endswith(".json"):
+                    continue
+                try:
+                    data = json.loads(z.read(n).decode("utf-8",
+                                                       errors="replace"))
+                except Exception:
+                    continue
+                if isinstance(data, dict):
+                    out.append((n, data))
+    except zipfile.BadZipFile:
+        pass
+    return out
+
+
 def main() -> int:
     import argparse
 
@@ -360,6 +413,8 @@ def main() -> int:
     datadir = Path(args.datadir)
     results = {}
     bundle = None
+    bundle_process = None
+    bundle_printer = None
     before_vals = {}
 
     # --- session 1: export ------------------------------------------------
@@ -380,39 +435,87 @@ def main() -> int:
             before_vals = {
                 n: seeded[n][0].get("filament_max_volumetric_speed")
                 for n in EXPECTED}
-            ok, bundle, menu_names = export_filament_zip(session, OUT_DIR)
+            ok, bundle, menu_names = export_filament_zip(
+                session, OUT_DIR / "filament", "Filament presets(.zip)")
             results["导出对话框含 Filament presets(.zip)"] = (
                 "PASS" if any("filament presets" in n.lower()
                               for n in menu_names)
                 else f"FAIL ({menu_names})")
-            results["配置包文件生成"] = (
+            results["耗材配置包生成"] = (
                 f"PASS ({bundle.name}, {bundle.stat().st_size}B)"
                 if ok and bundle else "FAIL (no file)")
             if ok and bundle:
                 in_bundle = bundle_presets(bundle)
-                print(f"{LOG} bundle presets={sorted(in_bundle)}")
-                results["配置包含 3 个预设"] = (
+                print(f"{LOG} filament bundle presets={sorted(in_bundle)}")
+                results["耗材配置包含 3 个预设"] = (
                     f"PASS ({len(in_bundle)})"
                     if all(n in in_bundle for n in EXPECTED)
                     else f"FAIL ({sorted(in_bundle)})")
+
+            ok_p, bundle_process, names_p = export_filament_zip(
+                session, OUT_DIR / "process", "Process presets(.zip)")
+            results["导出对话框含 Process presets(.zip)"] = (
+                "PASS" if any("process presets" in n.lower()
+                              for n in names_p)
+                else f"FAIL ({names_p})")
+            results["工艺配置包生成"] = (
+                f"PASS ({bundle_process.name}, "
+                f"{bundle_process.stat().st_size}B)"
+                if ok_p and bundle_process else "FAIL (no file)")
+            if ok_p and bundle_process:
+                in_p = bundle_presets(bundle_process)
+                print(f"{LOG} process bundle presets={sorted(in_p)}")
+                p_names = all(n in in_p for n in PROCESS_EXPECTED)
+                p_vals = all(
+                    in_p.get(n, {}).get("initial_layer_speed") == v
+                    for n, v in PROCESS_EXPECTED.items())
+                results["工艺配置包含 3 个预设/参数"] = (
+                    f"PASS ({len(in_p)})" if p_names and p_vals
+                    else f"FAIL (names={sorted(in_p)}, vals_ok={p_vals})")
+
+            ok_r, bundle_printer, names_r = export_filament_zip(
+                session, OUT_DIR / "printer", "Printer presets(.zip)",
+                select_all=False)
+            results["导出对话框含 Printer presets(.zip)"] = (
+                "PASS" if any("printer presets" in n.lower()
+                              for n in names_r)
+                else f"FAIL ({names_r})")
+            results["机器配置包生成"] = (
+                f"PASS ({bundle_printer.name}, "
+                f"{bundle_printer.stat().st_size}B)"
+                if ok_r and bundle_printer else "FAIL (no file)")
+            if ok_r and bundle_printer:
+                entries = [(n, d) for n, d in
+                           bundle_json_dicts(bundle_printer)
+                           if d.get("name") or d.get("printer_model")]
+                enames = sorted(str(d.get("name") or d.get("printer_model"))
+                                for _n, d in entries)
+                print(f"{LOG} printer bundle entries={enames}")
+                results["机器配置包含打印机预设"] = (
+                    f"PASS ({len(enames)})" if enames
+                    else "FAIL (empty)")
         results["s1 app alive"] = "PASS" if session.alive() else "FAIL"
     finally:
         session.close()
         print(f"{LOG} s1 closed")
         time.sleep(3.0)
 
-    if not (bundle and all(n in before_vals for n in EXPECTED)):
+    if not (bundle and bundle_process and bundle_printer
+            and all(n in before_vals for n in EXPECTED)):
         return m7.m7_verdict(results)
 
     # --- delete after the app has fully exited ----------------------------
     removed = delete_user_presets(datadir)
     print(f"{LOG} removed={removed}")
-    left = user_presets(datadir)
-    gone = not any(n in left for n in EXPECTED)
-    results["关闭后删除 seed 预设"] = (
-        f"PASS ({len(removed)} files)" if gone
-        else f"FAIL (still={sorted(set(left) & set(EXPECTED))})")
-    if not gone:
+    left_f = user_presets(datadir)
+    left_p = user_process_presets(datadir)
+    gone_f = not any(n in left_f for n in EXPECTED)
+    gone_p = not any(n in left_p for n in PROCESS_EXPECTED)
+    results["关闭后删除 seed 预设（耗材+工艺）"] = (
+        f"PASS ({len(removed)} files)" if gone_f and gone_p
+        else f"FAIL (filament={sorted(set(left_f) & set(EXPECTED))}, "
+             f"process={sorted(set(left_p) & set(PROCESS_EXPECTED))})")
+    if not (gone_f and gone_p):
         return m7.m7_verdict(results)
 
     # --- session 2: clean boot + import ----------------------------------
@@ -421,11 +524,15 @@ def main() -> int:
     try:
         m7.ensure_maximized(session)
         time.sleep(3.0)
-        at_boot = user_presets(datadir)
-        absent = not any(n in at_boot for n in EXPECTED)
-        results["s2 启动后预设仍缺失"] = (
+        at_boot_f = user_presets(datadir)
+        at_boot_p = user_process_presets(datadir)
+        absent_f = not any(n in at_boot_f for n in EXPECTED)
+        absent_p = not any(n in at_boot_p for n in PROCESS_EXPECTED)
+        absent = absent_f and absent_p
+        results["s2 启动后预设仍缺失（耗材+工艺）"] = (
             "PASS" if absent
-            else f"FAIL (restored={sorted(set(at_boot) & set(EXPECTED))})")
+            else f"FAIL (filament={sorted(set(at_boot_f) & set(EXPECTED))}, "
+                 f"process={sorted(set(at_boot_p) & set(PROCESS_EXPECTED))})")
         if not absent:
             return m7.m7_verdict(results)
 
@@ -454,33 +561,55 @@ def main() -> int:
 
         import m8x_232_import_configs as c232
         imported = c232.import_configs(session, bundle)
-        results["文件→导入→导入配置"] = "PASS" if imported else "FAIL"
-        if not imported:
+        if imported:
+            c232.accept_import_dialog(session)
+        imported_p = c232.import_configs(session, bundle_process)
+        if imported_p:
+            c232.accept_import_dialog(session)
+        imported_r = c232.import_configs(session, bundle_printer)
+        if imported_r:
+            c232.accept_import_dialog(session)
+        results["文件→导入→导入配置（耗材/工艺/机器）"] = (
+            "PASS" if imported and imported_p and imported_r
+            else f"FAIL (filament={imported}, process={imported_p}, "
+                 f"printer={imported_r})")
+        if not (imported and imported_p):
             return m7.m7_verdict(results)
-        c232.accept_import_dialog(session)
 
-        found = {}
+        found_f = {}
+        found_p = {}
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            found = user_presets(datadir)
-            if all(n in found for n in EXPECTED):
+            found_f = user_presets(datadir)
+            found_p = user_process_presets(datadir)
+            if (all(n in found_f for n in EXPECTED)
+                    and all(n in found_p for n in PROCESS_EXPECTED)):
                 break
             time.sleep(1.0)
-        print(f"{LOG} restored={sorted(found)}")
-        results["重新导入后 3 个预设还原"] = (
-            "PASS" if all(n in found for n in EXPECTED)
-            else f"FAIL (found={sorted(found)})")
-        bad = {}
+        print(f"{LOG} restored filament={sorted(found_f)}")
+        print(f"{LOG} restored process={sorted(found_p)}")
+        results["重新导入后耗材预设还原"] = (
+            "PASS" if all(n in found_f for n in EXPECTED)
+            else f"FAIL (found={sorted(found_f)})")
+        results["重新导入后工艺预设还原"] = (
+            "PASS" if all(n in found_p for n in PROCESS_EXPECTED)
+            else f"FAIL (found={sorted(found_p)})")
+        bad_f = {}
         for n, want in before_vals.items():
-            got = found.get(n, ({}, None))[0].get(
+            got = found_f.get(n, ({}, None))[0].get(
                 "filament_max_volumetric_speed")
             if got != want:
-                bad[n] = (want, got)
-        results["还原参数与导出前一致"] = (
-            "PASS" if not bad else f"FAIL (mismatch={bad})")
+                bad_f[n] = (want, got)
+        bad_p = {}
+        for n, want in PROCESS_EXPECTED.items():
+            got = found_p.get(n, ({}, None))[0].get("initial_layer_speed")
+            if got != want:
+                bad_p[n] = (want, got)
+        results["耗材/工艺还原参数一致"] = (
+            "PASS" if not bad_f and not bad_p
+            else f"FAIL (filament={bad_f}, process={bad_p})")
 
-        if all(n in found for n in EXPECTED):
-            import m8_common as m8
+        if all(n in found_f for n in EXPECTED):
             now = m8.switch_filament_preset(session, 1, "FLOW-TEST",
                                             tries=12)
             print(f"{LOG} UI switch FLOW-TEST -> {now!r}")
