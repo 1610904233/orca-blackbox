@@ -559,7 +559,7 @@ def _find_printer_combo(session):
         w, hh = r[2] - r[0], r[3] - r[1]
         if not (120 <= w <= 340 and 18 <= hh <= 40):
             continue
-        if ly > 320:   # printer section only
+        if lx > 440 or not (100 <= ly <= 220):   # left sidebar printer row
             continue
         cands.append((t.strip(), r, h))
     cands.sort(key=lambda x: x[1][1])
@@ -583,6 +583,19 @@ def _process_user_rows(text):
         return 0
     seg = text.split("User presets", 1)[1].split("System presets", 1)[0]
     return sum(1 for tok in seg.split() if tok[:1].isdigit())
+
+
+def _reset_focus(session):
+    from harness import winutil
+    import m7_common as m7
+    winutil.force_set_foreground(session.hwnd)
+    for _ in range(3):
+        winutil.user32.keybd_event(0x1B, 0, 0, 0)
+        time.sleep(0.08)
+        winutil.user32.keybd_event(0x1B, 0, 2, 0)
+        time.sleep(0.25)
+    m7.dismiss_menus(session)
+    time.sleep(0.8)
 
 
 def close_popup(session):
@@ -776,6 +789,7 @@ def main() -> int:
         time.sleep(1.0)
 
         # Same UI evidence for the process and machine preset dropdowns.
+        _reset_focus(session)
         pop, _ch = open_process_popup(session)
         ptext = _popup_ocr(session, pop[1])[0] if pop else ""
         print(f"{LOG} pre-import process popup: {ptext[:300]!r}")
@@ -786,6 +800,7 @@ def main() -> int:
             "PASS (User presets empty)" if absent_proc
             else f"FAIL (popup={ptext[:120]!r}, rows={proc_rows})")
         close_popup(session)
+        _reset_focus(session)
         pop, _ch = open_printer_popup(session)
         rtext = _popup_ocr(session, pop[1])[0] if pop else ""
         print(f"{LOG} pre-import printer popup: {rtext[:300]!r}")
@@ -865,12 +880,14 @@ def main() -> int:
             else f"FAIL (filament={bad_f}, process={bad_p})")
 
         if all(n in found_f for n in EXPECTED):
+            _reset_focus(session)
             now = m8.switch_filament_preset(session, 1, "FLOW-TEST",
-                                            tries=12)
+                                            tries=20)
             print(f"{LOG} UI switch FLOW-TEST -> {now!r}")
             results["UI 预设列表含还原的 FLOW-TEST"] = (
                 f"PASS ({now})" if "FLOW-TEST" in (now or "")
                 else f"FAIL ({now!r})")
+        _reset_focus(session)
         pop, _ch = open_process_popup(session)
         ptext = _popup_ocr(session, pop[1])[0] if pop else ""
         print(f"{LOG} post-import process popup: {ptext[:400]!r}")
@@ -881,6 +898,7 @@ def main() -> int:
             f"PASS ({proc_rows} User presets)" if hit_proc
             else f"FAIL (popup={ptext[:160]!r}, rows={proc_rows})")
         close_popup(session)
+        _reset_focus(session)
         pop, _ch = open_printer_popup(session)
         rtext = _popup_ocr(session, pop[1])[0] if pop else ""
         print(f"{LOG} post-import printer popup: {rtext[:400]!r}")
