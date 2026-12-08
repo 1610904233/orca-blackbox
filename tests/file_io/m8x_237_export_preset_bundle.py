@@ -145,34 +145,67 @@ def export_filament_zip(session, out_dir: Path):
     edits = [(r, h) for t, r, h in kids
              if winutil.window_class(h) == "Edit"]
     edits.sort(key=lambda x: x[0][1])
+    dbg = [f"folder={folder:#x}",
+           "children=" + repr([(t, winutil.window_class(h), r)
+                               for t, r, h in kids]),
+           "edits=" + repr([(r, h) for r, h in edits])]
     print(f"{LOG} folder edits={[(r, h) for r, h in edits]}")
     if not edits:
+        (ART / "m8x_237_debug.txt").write_text("\n".join(dbg),
+                                               encoding="utf-8")
         return False, None, names
-    edit = edits[-1][1]   # bottom "Folder:" edit (the address-bar edit is higher)
-    winutil.select_all(edit)
-    winutil.msg_text(edit, str(out_dir))
-    time.sleep(0.5)
     sel = next((r for t, r, _h in kids
                 if "select folder" in (t or "").lower()), None)
     if sel is None:
+        (ART / "m8x_237_debug.txt").write_text("\n".join(dbg),
+                                               encoding="utf-8")
         return False, None, names
-    winutil.real_click_screen((sel[0] + sel[2]) // 2, (sel[1] + sel[3]) // 2)
-    # Wait for the picker to close and the app to write the zip. The Folder
-    # edit can be rejected silently; the app then writes into the picker's
-    # current directory (…\artifacts), so search both places.
-    deadline = time.monotonic() + 25
-    zip_path = None
-    while time.monotonic() < deadline:
-        cands = []
-        for d, before_set in ((out_dir, before), (ART, before_art)):
-            cands += [p for p in d.glob("*")
-                      if p.is_file() and p.name not in before_set
-                      and p.stat().st_mtime >= t0 - 2]
-        if cands:
-            zip_path = max(cands, key=lambda p: p.stat().st_mtime)
-            if zip_path.stat().st_size > 0:
-                break
-        time.sleep(0.5)
+    scx, scy = (sel[0] + sel[2]) // 2, (sel[1] + sel[3]) // 2
+
+    def _poll_new(deadline_s=20.0):
+        end = time.monotonic() + deadline_s
+        found = None
+        while time.monotonic() < end:
+            cands = []
+            for d, before_set in ((out_dir, before), (ART, before_art)):
+                cands += [p for p in d.glob("*")
+                          if p.is_file() and p.name not in before_set
+                          and p.stat().st_mtime >= t0 - 2]
+            if cands:
+                found = max(cands, key=lambda p: p.stat().st_mtime)
+                if found.stat().st_size > 0:
+                    break
+            time.sleep(0.5)
+        return found
+
+    # Attempt 1: navigate with the address bar (the top Edit), then Select
+    # Folder. The bottom "Folder:" edit rejects full paths on this dialog.
+    addr = edits[0][1]
+    winutil.select_all(addr)
+    winutil.msg_text(addr, str(out_dir))
+    winutil.user32.keybd_event(0x0D, 0, 0, 0)   # Enter navigates
+    time.sleep(0.08)
+    winutil.user32.keybd_event(0x0D, 0, 2, 0)
+    time.sleep(1.8)
+    dbg.append(f"address set -> {out_dir}")
+    winutil.real_click_screen(scx, scy)
+    time.sleep(2.0)
+    zip_path = _poll_new(20.0)
+    dbg.append(f"after address+select: zip={zip_path}")
+    # Attempt 2 (fallback): bottom Folder edit + Select Folder again.
+    if zip_path is None and len(edits) > 1:
+        fed = edits[-1][1]
+        winutil.select_all(fed)
+        winutil.msg_text(fed, str(out_dir))
+        time.sleep(0.6)
+        winutil.real_click_screen(scx, scy)
+        time.sleep(2.0)
+        zip_path = _poll_new(15.0)
+        dbg.append(f"after folder-edit+select: zip={zip_path}")
+    # Do not leave the modal picker open for session.close().
+    if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
+        winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
+    (ART / "m8x_237_debug.txt").write_text("\n".join(dbg), encoding="utf-8")
     print(f"{LOG} exported zip={zip_path} size="
           f"{zip_path.stat().st_size if zip_path else 0}")
     return zip_path is not None, zip_path, names
