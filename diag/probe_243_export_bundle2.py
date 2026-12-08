@@ -52,9 +52,31 @@ def open_bundle_dialog(session):
 def main() -> int:
     import argparse
 
+    import cv2
+    import numpy as np
+
     import m7_common as m7
-    from harness import export_util, winutil
+    from harness import export_util, mix_dialog_util as mdu, winutil
     from m3_common import add_common_args, boot_session
+
+    def snap(hwnd, name):
+        try:
+            w, h, bgra = winutil.capture_window(hwnd)
+            img = np.frombuffer(bgra, np.uint8).reshape(h, w, 4)[:, :, :3]
+            p = HERE / "artifacts" / name
+            cv2.imwrite(str(p), img)
+            print(f"{LOG} snap {p} {w}x{h}")
+        except Exception as exc:                           # noqa: BLE001
+            print(f"{LOG} snap error {exc!r}")
+
+    def words_of(hwnd):
+        try:
+            w, h, bgra = winutil.capture_window(hwnd)
+            img = np.frombuffer(bgra, np.uint8).reshape(h, w, 4)[:, :, :3]
+            ws = mdu.ocr_words_img(img, scale=3)
+            return " ".join(x[0] for x in ws)
+        except Exception:                                  # noqa: BLE001
+            return ""
 
     ap = add_common_args(argparse.ArgumentParser(), default_model=None)
     args = ap.parse_args()
@@ -70,6 +92,18 @@ def main() -> int:
         # Filament bundle radio: child rect (903,506)-(921,524)
         winutil.real_click_screen(912, 515)
         time.sleep(1.0)
+        snap(dlg, "probe237_bundle_after_radio.png")
+        for text, rr, ch in export_util._children_texts(dlg):
+            print(f"{LOG}   RADIO_CHILD {text!r} "
+                  f"{winutil.window_class(ch)!r} {rr}")
+        # The bundle dialog lists selectable presets; without a checked row OK
+        # only raises an Info prompt. Check the visible preset row first.
+        winutil.real_click_screen(797, 710)
+        time.sleep(0.8)
+        snap(dlg, "probe237_bundle_after_check.png")
+        for text, rr, ch in export_util._children_texts(dlg):
+            print(f"{LOG}   CHECK_CHILD {text!r} "
+                  f"{winutil.window_class(ch)!r} {rr}")
         # Selecting a type RESIZES the dialog and moves OK/Cancel; re-read
         # the current button rect instead of reusing the pre-click coords.
         ok_btn = None
@@ -85,6 +119,19 @@ def main() -> int:
         time.sleep(2.0)
         tops = list(m7._visible_toplevels(session.pid))
         print(f"{LOG} tops after OK: {[(c, t, r) for c, t, r, _h in tops]}")
+        for cls, title, rect, hwnd in tops:
+            if cls == "#32770" and "info" in (title or "").lower():
+                snap(hwnd, "probe237_info.png")
+                print(f"{LOG} info words={words_of(hwnd)!r}")
+                for text, rr, ch in export_util._children_texts(hwnd):
+                    print(f"{LOG}   INFO_CHILD {text!r} "
+                          f"{winutil.window_class(ch)!r} {rr}")
+                    if (text or "").strip().lower() == "yes":
+                        winutil.real_click_screen((rr[0] + rr[2]) // 2,
+                                                  (rr[1] + rr[3]) // 2)
+                        print(f"{LOG} clicked Yes")
+                        break
+                time.sleep(1.5)
         save = None
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
