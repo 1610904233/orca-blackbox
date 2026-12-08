@@ -106,13 +106,14 @@ def main() -> int:
         results["可选中（object-info 面板）"] = (
             "PASS" if m7.object_selected(session) else "FAIL")
 
-        # 4) 可平移：Move X=5 并回读字段
+        # 4) 可平移：Move X=120（保持在 270mm 盘内；X=5 会把 20mm 立方体
+        #    推到盘边，触发 "laid over plate boundaries" 错误并阻塞后续操作）
         ok_m, txt_m = m7.op_gizmo_field(
-            session, lambda t: "move" in t, "position", 0, "5")
-        print(f"{LOG} move X=5 ok={ok_m} read={txt_m!r}")
-        results["可平移（Move X=5 回读）"] = (
+            session, lambda t: "move" in t, "position", 0, "120")
+        print(f"{LOG} move X=120 ok={ok_m} read={txt_m!r}")
+        results["可平移（Move X=120 回读）"] = (
             f"PASS (read={txt_m!r})"
-            if ok_m and str(txt_m).startswith("5")
+            if ok_m and str(txt_m).startswith("120")
             else f"FAIL (read={txt_m!r})")
 
         # 5) 可旋转：Rotate 绝对 Z=15（op_gizmo_field 的 -1 = 最后一列）
