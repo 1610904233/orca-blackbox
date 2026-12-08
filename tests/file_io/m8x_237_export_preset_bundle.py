@@ -4,10 +4,17 @@
 # 行文: 导出所选预设为配置包(.zip) -> 文件→导入→导入配置... -> 参数还原一致
 # 预期: 生成配置包文件；重新导入后预设参数与导出前一致
 #
-# 录像: artifacts/shots/m8x_237_export_preset_bundle/
-#       m8x_237_export_preset_bundle_run.mp4
+# 两段会话（app 退出时会把用户预设写回，必须在关闭后删除）：
+#   s1 导出 Filament presets.zip -> 关闭
+#   删除 user/default/filament 下的 3 个 seed 预设 + user_backup*
+#   s2 fresh=False 启动（不重新 seed 用户预设）-> 确认预设缺失 -> 导入 zip
+#   -> 3 个预设与参数还原
+# 两段录屏合并为：
+#   artifacts/shots/m8x_237_export_preset_bundle/
+#   m8x_237_export_preset_bundle_run.mp4
 import ctypes
 import json
+import shutil
 import sys
 import time
 import zipfile
@@ -29,16 +36,89 @@ EXPECTED = {
 }
 
 
-def find_presets(datadir: Path):
-    found = {}
-    for p in datadir.rglob("filament/*.json"):
+def user_presets(datadir: Path):
+    """Only the user preset directory (system presets are hundreds of files
+    and would mask a missing user preset)."""
+    out = {}
+    d = datadir / "user" / "default" / "filament"
+    if not d.exists():
+        return out
+    for p in d.glob("*.json"):
         try:
-            d = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
         except Exception:
             continue
-        if d.get("name"):
-            found[d["name"]] = (d, p)
-    return found
+        if data.get("name"):
+            out[data["name"]] = (data, p)
+    return out
+
+
+def delete_user_presets(datadir: Path):
+    d = datadir / "user" / "default" / "filament"
+    removed = []
+    for name in EXPECTED:
+        for ext in (".json", ".info"):
+            p = d / (name + ext)
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed.append(p.name)
+            except OSError as exc:
+                print(f"{LOG} remove {p} failed: {exc!r}")
+    # The app keeps a version-upgrade backup; restore-on-start would undo the
+    # deletion if it survives.
+    for b in datadir.glob("user_backup*"):
+        shutil.rmtree(b, ignore_errors=True)
+        print(f"{LOG} removed backup dir {b}")
+    return removed
+
+
+def patch_archiver(tag: str):
+    from harness import shot_archive
+    orig = getattr(shot_archive, "_orig_start", shot_archive.start_archiver)
+    shot_archive._orig_start = orig
+
+    def named(session, name, interval=3.0, out_root=None):
+        return orig(session, f"{name}_{tag}", interval=interval,
+                    out_root=out_root)
+
+    shot_archive.start_archiver = named
+
+
+def merge_videos(stem: str):
+    """Concat the two session mp4s into the case's single recording."""
+    import cv2
+    base = ART / "shots"
+    paths = [base / f"{stem}_s1" / f"{stem}_s1_run.mp4",
+             base / f"{stem}_s2" / f"{stem}_s2_run.mp4"]
+    out_dir = base / stem
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{stem}_run.mp4"
+    writer = None
+    frames = 0
+    for p in paths:
+        if not p.exists():
+            continue
+        cap = cv2.VideoCapture(str(p))
+        if not cap.isOpened():
+            continue
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if writer is None:
+                h, w = frame.shape[:2]
+                writer = cv2.VideoWriter(
+                    str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), 5.0,
+                    (w, h))
+            writer.write(frame)
+            frames += 1
+        cap.release()
+    if writer is not None:
+        writer.release()
+    print(f"{LOG} merged video {out_path} frames={frames}")
+    return out_path if out_path.exists() and out_path.stat().st_size > 0 \
+        else None
 
 
 def open_export_dialog(session):
@@ -79,10 +159,6 @@ def open_export_dialog(session):
 
 
 def export_filament_zip(session, out_dir: Path):
-    """Open Export Preset Bundle, pick Filament presets(.zip), save into out_dir.
-
-    Returns (ok, zip_path_or_None, dialog_names).
-    """
     import m7_common as m7
     from harness import export_util, winutil
 
@@ -103,12 +179,10 @@ def export_filament_zip(session, out_dir: Path):
         dlog("no export dialog")
         return False, None, []
     dlog(f"dialog={dlg:#x}")
-    if not dlg:
-        return False, None, []
+
     kids = export_util._children_texts(dlg)
     names = [t for t, _r, _h in kids if t]
     dlog(f"dialog texts={names}")
-    # Pick the radio to the left of the "Filament presets(.zip)" label.
     label = next(((t, r) for t, r, _h in kids
                   if "filament presets" in (t or "").lower()), None)
     if label is None:
@@ -118,7 +192,6 @@ def export_filament_zip(session, out_dir: Path):
     dlog(f"label={label[0]!r} rect={lr}")
     winutil.real_click_screen(lr[0] - 14, (lr[1] + lr[3]) // 2)
     time.sleep(1.0)
-    # The dialog now lists the user preset group; check its checkbox.
     kids = export_util._children_texts(dlg)
     group = next(((t, r) for t, r, _h in kids
                   if "snapmaker pla snapspeed" in (t or "").lower()), None)
@@ -129,7 +202,6 @@ def export_filament_zip(session, out_dir: Path):
         time.sleep(0.8)
     else:
         dlog("preset group row missing")
-    # OK (its rect moves when the dialog grows).
     kids = export_util._children_texts(dlg)
     okb = next((r for t, r, _h in kids if (t or "").strip().lower() == "ok"),
                None)
@@ -139,7 +211,7 @@ def export_filament_zip(session, out_dir: Path):
     dlog(f"OK rect={okb}")
     winutil.real_click_screen((okb[0] + okb[2]) // 2, (okb[1] + okb[3]) // 2)
     time.sleep(1.5)
-    # Optional Info prompt (no selection): answer Yes.
+
     for cls, title, _r, hwnd in m7._visible_toplevels(session.pid):
         if cls == "#32770" and "info" in (title or "").lower():
             for text, rr, ch in export_util._children_texts(hwnd):
@@ -149,7 +221,7 @@ def export_filament_zip(session, out_dir: Path):
                     time.sleep(1.0)
                     break
     dlog("info prompt handled (if any)")
-    # "Choose a directory" native picker: set the Folder edit, Select Folder.
+
     folder = None
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
@@ -164,6 +236,7 @@ def export_filament_zip(session, out_dir: Path):
         dlog("no Choose a directory dialog")
         return False, None, names
     dlog(f"folder dialog={folder:#x}")
+
     kids = export_util._children_texts(folder)
     edits = [(r, h) for t, r, h in kids
              if winutil.window_class(h) == "Edit"]
@@ -201,12 +274,12 @@ def export_filament_zip(session, out_dir: Path):
             time.sleep(0.5)
         return found
 
-    # Attempt 1: navigate with the address bar (the top Edit), then Select
-    # Folder. The bottom "Folder:" edit rejects full paths on this dialog.
+    # Address-bar navigation (the top Edit) then Select Folder; the bottom
+    # "Folder:" edit rejects full paths on this dialog.
     addr = edits[0][1]
     winutil.select_all(addr)
     winutil.msg_text(addr, str(out_dir))
-    winutil.user32.keybd_event(0x0D, 0, 0, 0)   # Enter navigates
+    winutil.user32.keybd_event(0x0D, 0, 0, 0)
     time.sleep(0.08)
     winutil.user32.keybd_event(0x0D, 0, 2, 0)
     time.sleep(1.8)
@@ -215,7 +288,6 @@ def export_filament_zip(session, out_dir: Path):
     time.sleep(2.0)
     zip_path = _poll_new(20.0)
     dbg.append(f"after address+select: zip={zip_path}")
-    # Attempt 2 (fallback): bottom Folder edit + Select Folder again.
     if zip_path is None and len(edits) > 1:
         fed = edits[-1][1]
         winutil.select_all(fed)
@@ -225,7 +297,6 @@ def export_filament_zip(session, out_dir: Path):
         time.sleep(2.0)
         zip_path = _poll_new(15.0)
         dbg.append(f"after folder-edit+select: zip={zip_path}")
-    # Do not leave the modal picker open for session.close().
     if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
         winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
     (ART / "m8x_237_debug.txt").write_text("\n".join(dbg), encoding="utf-8")
@@ -242,37 +313,21 @@ def bundle_presets(path: Path):
                 if not n.endswith(".json"):
                     continue
                 try:
-                    d = json.loads(z.read(n).decode("utf-8", errors="replace"))
+                    data = json.loads(z.read(n).decode("utf-8",
+                                                       errors="replace"))
                 except Exception:
                     continue
-                if isinstance(d, dict) and d.get("name"):
-                    out[d["name"]] = d
+                if isinstance(data, dict) and data.get("name"):
+                    out[data["name"]] = data
     except zipfile.BadZipFile:
         return out
     return out
-
-
-def remove_presets(datadir: Path):
-    removed = []
-    for name, (_d, p) in find_presets(datadir).items():
-        if name not in EXPECTED:
-            continue
-        try:
-            p.unlink()
-            info = p.with_suffix(".info")
-            if info.exists():
-                info.unlink()
-            removed.append(name)
-        except OSError as exc:
-            print(f"{LOG} remove {name} failed: {exc!r}")
-    return removed
 
 
 def main() -> int:
     import argparse
 
     import m7_common as m7
-    from harness import export_util
     from m3_common import add_common_args, boot_session
 
     ap = add_common_args(argparse.ArgumentParser(), default_model=None)
@@ -280,48 +335,74 @@ def main() -> int:
     args.model = None
     datadir = Path(args.datadir)
     results = {}
+    bundle = None
+    before_vals = {}
+
+    # --- session 1: export ------------------------------------------------
+    patch_archiver("s1")
     session = boot_session(args, model=None)
     try:
         m7.ensure_maximized(session)
         time.sleep(2.0)
         frac0 = m7.model_colored_frac(session)
-        results["空盘启动"] = (
+        results["s1 空盘启动"] = (
             "PASS" if frac0 < m7.EMPTY_BED_FLOOR else f"FAIL ({frac0:.3%})")
-
-        seeded = find_presets(datadir)
+        seeded = user_presets(datadir)
         missing = [n for n in EXPECTED if n not in seeded]
         results["导出前用户预设存在"] = (
             f"PASS ({len(EXPECTED)} presets)" if not missing
             else f"FAIL (missing={missing})")
-        if missing:
-            return m7.m7_verdict(results)
-        before_vals = {n: seeded[n][0].get("filament_max_volumetric_speed")
-                       for n in EXPECTED}
+        if not missing:
+            before_vals = {
+                n: seeded[n][0].get("filament_max_volumetric_speed")
+                for n in EXPECTED}
+            ok, bundle, menu_names = export_filament_zip(session, OUT_DIR)
+            results["导出对话框含 Filament presets(.zip)"] = (
+                "PASS" if any("filament presets" in n.lower()
+                              for n in menu_names)
+                else f"FAIL ({menu_names})")
+            results["配置包文件生成"] = (
+                f"PASS ({bundle.name}, {bundle.stat().st_size}B)"
+                if ok and bundle else "FAIL (no file)")
+            if ok and bundle:
+                in_bundle = bundle_presets(bundle)
+                print(f"{LOG} bundle presets={sorted(in_bundle)}")
+                results["配置包含 3 个预设"] = (
+                    f"PASS ({len(in_bundle)})"
+                    if all(n in in_bundle for n in EXPECTED)
+                    else f"FAIL ({sorted(in_bundle)})")
+        results["s1 app alive"] = "PASS" if session.alive() else "FAIL"
+    finally:
+        session.close()
+        print(f"{LOG} s1 closed")
+        time.sleep(3.0)
 
-        ok, bundle, menu_names = export_filament_zip(session, OUT_DIR)
-        results["导出对话框含 Filament presets(.zip)"] = (
-            "PASS" if any("filament presets" in n.lower()
-                          for n in menu_names)
-            else f"FAIL ({menu_names})")
-        results["配置包文件生成"] = (
-            f"PASS ({bundle.name}, {bundle.stat().st_size}B)"
-            if ok and bundle else "FAIL (no file)")
-        if not (ok and bundle):
-            return m7.m7_verdict(results)
-        presets_in_bundle = bundle_presets(bundle)
-        print(f"{LOG} bundle presets={sorted(presets_in_bundle)}")
-        bundle_ok = all(n in presets_in_bundle for n in EXPECTED)
-        results["配置包含 3 个预设"] = (
-            f"PASS ({len(presets_in_bundle)})" if bundle_ok
-            else f"FAIL ({sorted(presets_in_bundle)})")
+    if not (bundle and all(n in before_vals for n in EXPECTED)):
+        return m7.m7_verdict(results)
 
-        removed = remove_presets(datadir)
-        print(f"{LOG} removed={removed}")
-        after_rm = find_presets(datadir)
-        gone = not any(n in after_rm for n in EXPECTED)
-        results["删除 seed 预设（模拟还原场景）"] = (
-            f"PASS ({len(removed)})" if gone else f"FAIL ({sorted(after_rm)})")
-        if not gone:
+    # --- delete after the app has fully exited ----------------------------
+    removed = delete_user_presets(datadir)
+    print(f"{LOG} removed={removed}")
+    left = user_presets(datadir)
+    gone = not any(n in left for n in EXPECTED)
+    results["关闭后删除 seed 预设"] = (
+        f"PASS ({len(removed)} files)" if gone
+        else f"FAIL (still={sorted(set(left) & set(EXPECTED))})")
+    if not gone:
+        return m7.m7_verdict(results)
+
+    # --- session 2: clean boot + import ----------------------------------
+    patch_archiver("s2")
+    session = boot_session(args, model=None, fresh=False)
+    try:
+        m7.ensure_maximized(session)
+        time.sleep(3.0)
+        at_boot = user_presets(datadir)
+        absent = not any(n in at_boot for n in EXPECTED)
+        results["s2 启动后预设仍缺失"] = (
+            "PASS" if absent
+            else f"FAIL (restored={sorted(set(at_boot) & set(EXPECTED))})")
+        if not absent:
             return m7.m7_verdict(results)
 
         import m8x_232_import_configs as c232
@@ -334,7 +415,7 @@ def main() -> int:
         found = {}
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            found = find_presets(datadir)
+            found = user_presets(datadir)
             if all(n in found for n in EXPECTED):
                 break
             time.sleep(1.0)
@@ -351,23 +432,27 @@ def main() -> int:
         results["还原参数与导出前一致"] = (
             "PASS" if not bad else f"FAIL (mismatch={bad})")
 
-        # UI evidence: switch slot 1 to the restored FLOW-TEST preset.
-        for name in EXPECTED:
-            if name in found and "FLOW-TEST" in name:
-                import m8_common as m8
-                now = m8.switch_filament_preset(session, 1, "FLOW-TEST",
-                                                tries=12)
-                print(f"{LOG} UI switch FLOW-TEST -> {now!r}")
-                results["UI 预设列表含还原的 FLOW-TEST"] = (
-                    f"PASS ({now})" if "FLOW-TEST" in (now or "")
-                    else f"FAIL ({now!r})")
-                break
-
-        results["app alive"] = "PASS" if session.alive() else "FAIL"
-        return m7.m7_verdict(results)
+        if all(n in found for n in EXPECTED):
+            import m8_common as m8
+            now = m8.switch_filament_preset(session, 1, "FLOW-TEST",
+                                            tries=12)
+            print(f"{LOG} UI switch FLOW-TEST -> {now!r}")
+            results["UI 预设列表含还原的 FLOW-TEST"] = (
+                f"PASS ({now})" if "FLOW-TEST" in (now or "")
+                else f"FAIL ({now!r})")
+        results["s2 app alive"] = "PASS" if session.alive() else "FAIL"
     finally:
         session.close()
-        print(f"{LOG} app closed")
+        print(f"{LOG} s2 closed")
+        time.sleep(3.0)
+
+    # --- merge the two session videos ------------------------------------
+    stem = Path(sys.argv[0]).stem
+    merged = merge_videos(stem)
+    results["两段录屏合并"] = (
+        f"PASS ({merged.name}, {merged.stat().st_size}B)" if merged
+        else "FAIL (no merged mp4)")
+    return m7.m7_verdict(results)
 
 
 if __name__ == "__main__":
