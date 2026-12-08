@@ -67,6 +67,12 @@ def main() -> int:
         print(f"{LOG} children after radio:")
         for text, rr, ch in export_util._children_texts(dlg):
             print(f"{LOG}   {text!r} {winutil.window_class(ch)!r} {rr}")
+        # select the preset group for this export type (y=712..730 row)
+        winutil.real_click_screen(797, 721)
+        time.sleep(0.8)
+        print(f"{LOG} children after check:")
+        for text, rr, ch in export_util._children_texts(dlg):
+            print(f"{LOG}   {text!r} {winutil.window_class(ch)!r} {rr}")
         ok_btn = None
         for text, rr, _ch in export_util._children_texts(dlg):
             if (text or "").strip().lower() == "ok":
