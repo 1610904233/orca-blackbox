@@ -702,7 +702,13 @@ def main() -> int:
         bad_p = {}
         for n, want in PROCESS_EXPECTED.items():
             got = found_p.get(n, ({}, None))[0].get("initial_layer_speed")
-            if got != want:
+            # The import normalises a one-slot value to the two flow slots
+            # (['60'] -> ['60','60']); the leading values are the contract.
+            if isinstance(got, list) and isinstance(want, list):
+                ok = got[:len(want)] == want
+            else:
+                ok = got == want
+            if not ok:
                 bad_p[n] = (want, got)
         results["耗材/工艺还原参数一致"] = (
             "PASS" if not bad_f and not bad_p
