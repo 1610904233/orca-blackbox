@@ -440,7 +440,7 @@ def create_user_printer_preset(session, datadir: Path):
     # Save current Machine (floppy in the settings dialog top bar). The
     # dialog title is "Save Machine as" (manual video 12-08), not "Save
     # preset" — accept ANY newly appeared #32770.
-    import process_panel as pp
+    from harness import process_panel as pp
     known = pp.top_dialog_set(session)
     winutil.real_click_with_foreground(dlg, 1184, 272)
     time.sleep(1.2)
