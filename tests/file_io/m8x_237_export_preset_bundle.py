@@ -293,6 +293,7 @@ def export_filament_zip(session, out_dir: Path):
             for d, before_set in ((out_dir, before), (ART, before_art)):
                 cands += [p2 for p2 in d.glob("*")
                           if p2.is_file()
+                          and p2.suffix.lower() in (".zip", ".orca_filament")
                           and p2.stat().st_mtime >= t0 - 2]
             if cands:
                 found = max(cands, key=lambda p2: p2.stat().st_mtime)
