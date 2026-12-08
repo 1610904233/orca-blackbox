@@ -15,6 +15,7 @@ for _g in sorted((HERE / "tests").iterdir()):
 
 LOG = "[probe237c]"
 OUT = HERE / "artifacts" / "probe237_filament.zip"
+OUT_DIR = HERE / "artifacts" / "probe237_dir"
 
 
 def main() -> int:
@@ -86,6 +87,27 @@ def main() -> int:
         time.sleep(2.0)
         tops = list(m7._visible_toplevels(session.pid))
         print(f"{LOG} tops after OK: {[(c, t, r) for c, t, r, _h in tops]}")
+        folder = next((x for x in tops
+                       if x[0] == "#32770"
+                       and "choose a directory" in (x[1] or "").lower()), None)
+        if folder is not None:
+            print(f"{LOG} folder dialog={folder[1]!r} {folder[3]:#x}")
+            for text, rr, ch in export_util._children_texts(folder[3]):
+                print(f"{LOG}   FOLDER_CHILD {text!r} "
+                      f"{winutil.window_class(ch)!r} {rr}")
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            edit = export_util.find_edit(folder[3])
+            print(f"{LOG} folder edit={edit}")
+            if edit:
+                winutil.select_all(edit)
+                winutil.msg_text(edit, str(OUT_DIR))
+                ctypes.WinDLL("user32").SendMessageW(folder[3], 0x0111, 1, 0)
+                time.sleep(3.5)
+            print(f"{LOG} dir files={[p.name for p in OUT_DIR.glob('*')]}")
+            # do not leave the modal picker open for session.close()
+            if any(x[3] == folder[3] for x in m7._visible_toplevels(session.pid)):
+                winutil.user32.PostMessageW(folder[3], 0x0010, 0, 0)
+            return 0
         dlg2 = None
         for cls, title, _r, hwnd in tops:
             if hwnd in (session.hwnd, dlg):
