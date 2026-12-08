@@ -253,9 +253,18 @@ def export_filament_zip(session, out_dir: Path):
     sel = next((r for t, r, _h in kids
                 if "select folder" in (t or "").lower()), None)
     if sel is None:
-        (ART / "m8x_237_debug.txt").write_text("\n".join(dbg),
-                                               encoding="utf-8")
-        return False, None, names
+        # Native picker controls are not always enumerated on the first pass;
+        # retry before giving up, then fall back to the measured geometry.
+        for _ in range(10):
+            time.sleep(0.2)
+            kids = export_util._children_texts(folder)
+            sel = next((r for t, r, _h in kids
+                        if "select folder" in (t or "").lower()), None)
+            if sel is not None:
+                break
+    if sel is None:
+        sel = (1492, 911, 1603, 937)   # measured "Select Folder" geometry
+        dbg.append("Select Folder text missing; using measured geometry")
     scx, scy = (sel[0] + sel[2]) // 2, (sel[1] + sel[3]) // 2
 
     def _poll_new(deadline_s=20.0):
@@ -284,13 +293,12 @@ def export_filament_zip(session, out_dir: Path):
         winutil.user32.keybd_event(0x11, 0, 2, 0)   # Ctrl up
         time.sleep(0.2)
 
-    # Attempt 0: Ctrl+L focuses the address bar even when its Edit is not
-    # enumerated; paste the target dir from the clipboard, Enter, then Select
+    # Attempt 0: the address-bar Edit is sometimes not enumerated; click its
+    # measured position, select-all + paste the target dir, Enter, Select
     # Folder. (Measured: the bottom "Folder:" edit rejects a full path.)
-    winutil.force_set_foreground(folder)
-    time.sleep(0.3)
-    press_combo(0x4C)   # Ctrl+L
+    winutil.real_click_screen(1167, 480)   # address bar (938..1397 x 472..489)
     time.sleep(0.4)
+    press_combo(0x41)   # Ctrl+A
     winutil.set_clipboard_text(str(out_dir))
     press_combo(0x56)   # Ctrl+V
     time.sleep(0.3)
@@ -301,17 +309,17 @@ def export_filament_zip(session, out_dir: Path):
     kids2 = export_util._children_texts(folder)
     sel2 = next((r for t, r, _h in kids2
                  if "select folder" in (t or "").lower()), None)
-    if sel2 is not None:
-        winutil.real_click_screen((sel2[0] + sel2[2]) // 2,
-                                  (sel2[1] + sel2[3]) // 2)
-        time.sleep(2.0)
+    if sel2 is None:
+        sel2 = sel
+    winutil.real_click_screen((sel2[0] + sel2[2]) // 2,
+                              (sel2[1] + sel2[3]) // 2)
+    time.sleep(2.0)
     zip_path = _poll_new(20.0)
-    dbg.append(f"after ctrl+L paste: zip={zip_path}")
+    dbg.append(f"after click-address/paste: zip={zip_path}")
+    (ART / "m8x_237_debug.txt").write_text("\n".join(dbg), encoding="utf-8")
     if zip_path is not None:
         if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
             winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
-        (ART / "m8x_237_debug.txt").write_text("\n".join(dbg),
-                                               encoding="utf-8")
         print(f"{LOG} exported zip={zip_path} size="
               f"{zip_path.stat().st_size}")
         return True, zip_path, names
