@@ -25,6 +25,8 @@ WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 0x0001
 WM_CHAR = 0x0102
 WM_CLOSE = 0x0010
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
 SMTO_NORMAL = 0x0000
 SMTO_ABORTIFHUNG = 0x0002
 SEND_TIMEOUT_MS = 3000
@@ -497,6 +499,38 @@ def real_click_screen(x: int, y: int, hold_ms: int = 0) -> int:
         time.sleep(hold_ms / 1000.0)
     n += _send(MOUSEEVENTF_LEFTUP)
     return n
+
+
+def set_clipboard_text(text: str) -> bool:
+    """Put `text` on the Windows clipboard as CF_UNICODETEXT.
+
+    Clipboard paste is atomic from the target's point of view: ImGui reads the
+    whole string in one Ctrl+V, so it bypasses the per-character drops of the
+    WM_CHAR/keybd_event channels (F-3)."""
+    if not user32.OpenClipboard(None):
+        return False
+    try:
+        user32.EmptyClipboard()
+        data = text.encode("utf-16-le") + b"\x00\x00"
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not h:
+            return False
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        ptr = kernel32.GlobalLock(ctypes.c_void_p(h))
+        if not ptr:
+            kernel32.GlobalFree(ctypes.c_void_p(h))
+            return False
+        try:
+            ctypes.memmove(ptr, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(ctypes.c_void_p(h))
+        user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
+        user32.SetClipboardData.restype = wt.HANDLE
+        user32.SetClipboardData(CF_UNICODETEXT, ctypes.c_void_p(h))
+        return True
+    finally:
+        user32.CloseClipboard()
 
 
 def real_right_click_screen(x: int, y: int) -> int:
