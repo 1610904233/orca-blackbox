@@ -260,40 +260,62 @@ def export_filament_zip(session, out_dir: Path):
     sy = dt + int((db - dt) * 0.930)
     dbg = [f"folder={folder:#x} rect={rect} addr=({ax},{ay}) "
            f"select=({sx},{sy})"]
-    # Click the address bar (its Edit is not always enumerable), replace the
-    # text with the target directory, navigate, then Select Folder.
-    winutil.real_click_screen(ax, ay)
-    time.sleep(0.4)
-    winutil.user32.keybd_event(0x11, 0, 0, 0)   # Ctrl down
-    winutil.user32.keybd_event(0x41, 0, 0, 0)   # A
-    winutil.user32.keybd_event(0x41, 0, 2, 0)
-    winutil.user32.keybd_event(0x11, 0, 2, 0)
-    time.sleep(0.2)
-    winutil.set_clipboard_text(str(out_dir))
-    winutil.user32.keybd_event(0x11, 0, 0, 0)
-    winutil.user32.keybd_event(0x56, 0, 0, 0)   # V
-    winutil.user32.keybd_event(0x56, 0, 2, 0)
-    winutil.user32.keybd_event(0x11, 0, 2, 0)
+    # Ctrl+L focuses the address bar in the standard IFileDialog; paste the
+    # target directory, Enter to navigate, then Select Folder. The click-only
+    # path is kept as a fallback for dialogs where Ctrl+L is a no-op.
+    def _combo(vk):
+        winutil.user32.keybd_event(0x11, 0, 0, 0)
+        time.sleep(0.05)
+        winutil.user32.keybd_event(vk, 0, 0, 0)
+        time.sleep(0.05)
+        winutil.user32.keybd_event(vk, 0, 2, 0)
+        time.sleep(0.05)
+        winutil.user32.keybd_event(0x11, 0, 2, 0)
+        time.sleep(0.2)
+
+    def _navigate_via_address():
+        _combo(0x4C)   # Ctrl+L
+        time.sleep(0.4)
+        _combo(0x41)   # Ctrl+A
+        winutil.set_clipboard_text(str(out_dir))
+        _combo(0x56)   # Ctrl+V
+        time.sleep(0.3)
+        winutil.user32.keybd_event(0x0D, 0, 0, 0)
+        time.sleep(0.08)
+        winutil.user32.keybd_event(0x0D, 0, 2, 0)
+        time.sleep(1.8)
+
+    def _poll_new(seconds):
+        end = time.monotonic() + seconds
+        found = None
+        while time.monotonic() < end:
+            cands = []
+            for d, before_set in ((out_dir, before), (ART, before_art)):
+                cands += [p2 for p2 in d.glob("*")
+                          if p2.is_file() and p2.name not in before_set
+                          and p2.stat().st_mtime >= t0 - 2]
+            if cands:
+                found = max(cands, key=lambda p2: p2.stat().st_mtime)
+                if found.stat().st_size > 0:
+                    break
+            time.sleep(0.5)
+        return found
+
+    winutil.force_set_foreground(folder)
     time.sleep(0.3)
-    winutil.user32.keybd_event(0x0D, 0, 0, 0)   # Enter navigates
-    time.sleep(0.08)
-    winutil.user32.keybd_event(0x0D, 0, 2, 0)
-    time.sleep(1.8)
+    _navigate_via_address()
     winutil.real_click_screen(sx, sy)
     time.sleep(2.0)
-    end = time.monotonic() + 20
-    zip_path = None
-    while time.monotonic() < end:
-        cands = []
-        for d, before_set in ((out_dir, before), (ART, before_art)):
-            cands += [p2 for p2 in d.glob("*")
-                      if p2.is_file() and p2.name not in before_set
-                      and p2.stat().st_mtime >= t0 - 2]
-        if cands:
-            zip_path = max(cands, key=lambda p2: p2.stat().st_mtime)
-            if zip_path.stat().st_size > 0:
-                break
-        time.sleep(0.5)
+    zip_path = _poll_new(20.0)
+    dbg.append(f"after ctrl+L: zip={zip_path}")
+    if zip_path is None:
+        winutil.real_click_screen(ax, ay)
+        time.sleep(0.4)
+        _navigate_via_address()
+        winutil.real_click_screen(sx, sy)
+        time.sleep(2.0)
+        zip_path = _poll_new(15.0)
+        dbg.append(f"after address-click: zip={zip_path}")
     dbg.append(f"fast path zip={zip_path}")
     if any(x[3] == folder for x in m7._visible_toplevels(session.pid)):
         winutil.user32.PostMessageW(folder, 0x0010, 0, 0)
