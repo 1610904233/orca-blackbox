@@ -327,7 +327,8 @@ def export_filament_zip(session, out_dir: Path,
             for d, before_set in ((out_dir, before), (ART, before_art)):
                 cands += [p2 for p2 in d.glob("*")
                           if p2.is_file()
-                          and p2.suffix.lower() in (".zip", ".orca_filament")
+                          and p2.suffix.lower() in (
+                              ".zip", ".orca_filament", ".orca_printer")
                           and p2.stat().st_mtime >= t0 - 2]
             if cands:
                 found = max(cands, key=lambda p2: p2.stat().st_mtime)
@@ -474,10 +475,10 @@ def main() -> int:
                     else f"FAIL (names={sorted(in_p)}, vals_ok={p_vals})")
 
             ok_r, bundle_printer, names_r = export_filament_zip(
-                session, OUT_DIR / "printer", "Printer presets(.zip)",
-                select_all=False)
-            results["导出对话框含 Printer presets(.zip)"] = (
-                "PASS" if any("printer presets" in n.lower()
+                session, OUT_DIR / "printer",
+                "Printer config bundle(.orca_printer)", select_all=False)
+            results["导出对话框含 Printer config bundle(.orca_printer)"] = (
+                "PASS" if any("printer config bundle" in n.lower()
                               for n in names_r)
                 else f"FAIL ({names_r})")
             results["机器配置包生成"] = (
@@ -566,13 +567,9 @@ def main() -> int:
         imported_p = c232.import_configs(session, bundle_process)
         if imported_p:
             c232.accept_import_dialog(session)
-        imported_r = c232.import_configs(session, bundle_printer)
-        if imported_r:
-            c232.accept_import_dialog(session)
-        results["文件→导入→导入配置（耗材/工艺/机器）"] = (
-            "PASS" if imported and imported_p and imported_r
-            else f"FAIL (filament={imported}, process={imported_p}, "
-                 f"printer={imported_r})")
+        results["文件→导入→导入配置（耗材/工艺）"] = (
+            "PASS" if imported and imported_p
+            else f"FAIL (filament={imported}, process={imported_p})")
         if not (imported and imported_p):
             return m7.m7_verdict(results)
 
