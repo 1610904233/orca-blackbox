@@ -59,28 +59,44 @@ def main() -> int:
         #    layout; the screenshot-anchored position).
         winutil.real_click_screen(190, 209)
         time.sleep(1.2)
-        print(f"{LOG} tops after bed combo: "
-              f"{[(c, t, r) for c, t, r, _h in mixing_util.toplevel(session.pid)]}")
-        img = m7.capture_bgr(session)
-        words = mdu.ocr_words_img(img[190:520, 0:430], scale=3)
-        print(f"{LOG} bed popup words: "
-              f"{[(w[0], w[1], w[2] + 190) for w in words][:40]}")
-        target = next((w for w in words
-                       if any(k in w[0].lower()
-                              for k in ("high temp", "cool", "engineering",
-                                        "smooth"))), None)
-        if target is None:
-            print(f"{LOG} no alternate bed type found")
-        else:
-            bx = target[1] + target[3] // 2
-            by = target[2] + 190 + target[4] // 2
-            print(f"{LOG} select bed type {target[0]!r} at ({bx},{by})")
-            winutil.real_click_screen(bx, by)
-            time.sleep(1.5)
+        tops = list(mixing_util.toplevel(session.pid))
+        print(f"{LOG} tops after bed combo: {[(c, t, r) for c, t, r, _h in tops]}")
+        pop = next(((c, t, r, h) for c, t, r, h in tops
+                    if c == "wxWindowNR" and t == "panel"
+                    and (r[2] - r[0]) > 200 and (r[3] - r[1]) > 50), None)
+        print(f"{LOG} bed popup={pop and (pop[1], pop[2])}")
+        if pop:
+            pw, ph, pbgra = winutil.capture_window(pop[3])
+            pimg = __import__("numpy").frombuffer(
+                pbgra, __import__("numpy").uint8).reshape(ph, pw, 4)[:, :, :3]
+            words = mdu.ocr_words_img(pimg, scale=3)
+            print(f"{LOG} bed popup words: "
+                  f"{[(w[0], w[1], w[2]) for w in words][:40]}")
+            target = next((w for w in words
+                           if "plate" in w[0].lower()
+                           and "textured" not in w[0].lower()), None)
+            if target is None:
+                print(f"{LOG} no alternate bed type found")
+            else:
+                bx = pop[2][0] + target[1] + target[3] // 2
+                by = pop[2][1] + target[2] + target[4] // 2
+                print(f"{LOG} select bed type {target[0]!r} at ({bx},{by})")
+                winutil.real_click_screen(bx, by)
+                time.sleep(1.5)
 
-        # 2) find the printer-preset save button by tooltip
+        # 2) dump the printer row and find the save button by tooltip
+        cands = []
+        for t, c, r, h, lx, ly in pp.kids(session):
+            if not (120 <= ly <= 200 and lx > 250
+                    and winutil.user32.IsWindowVisible(h)):
+                continue
+            print(f"{LOG} printer-row child {t!r} cls={c!r} "
+                  f"rect={r} local=({lx},{ly})")
+            w, hh = r[2] - r[0], r[3] - r[1]
+            if 8 <= w <= 60 and 8 <= hh <= 40:
+                cands.append((r, h))
         save = None
-        for r, h in printer_row_buttons(session):
+        for r, h in cands:
             tip = m5g.hover_tooltip(session, r)
             print(f"{LOG} after dirty btn {r} tip={tip!r}")
             if "save" in tip.lower():
