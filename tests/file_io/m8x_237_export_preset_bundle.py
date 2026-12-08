@@ -90,18 +90,33 @@ def export_filament_zip(session, out_dir: Path):
     before = {p.name for p in out_dir.glob("*") if p.is_file()}
     before_art = {p.name for p in ART.glob("*") if p.is_file()}
     t0 = time.time()
+    debug_path = ART / "m8x_237_debug.txt"
+    debug_path.write_text("", encoding="utf-8")
+
+    def dlog(msg):
+        with open(debug_path, "a", encoding="utf-8") as f:
+            f.write(str(msg) + "\n")
+
+    dlog(f"start out_dir={out_dir}")
     dlg = open_export_dialog(session)
+    if not dlg:
+        dlog("no export dialog")
+        return False, None, []
+    dlog(f"dialog={dlg:#x}")
     if not dlg:
         return False, None, []
     kids = export_util._children_texts(dlg)
     names = [t for t, _r, _h in kids if t]
+    dlog(f"dialog texts={names}")
     # Pick the radio to the left of the "Filament presets(.zip)" label.
     label = next(((t, r) for t, r, _h in kids
                   if "filament presets" in (t or "").lower()), None)
     if label is None:
+        dlog("filament presets label missing")
         return False, None, names
     lr = label[1]
-    winutil.real_click_screen(lr[0] - 25, (lr[1] + lr[3]) // 2)
+    dlog(f"label={label[0]!r} rect={lr}")
+    winutil.real_click_screen(lr[0] - 14, (lr[1] + lr[3]) // 2)
     time.sleep(1.0)
     # The dialog now lists the user preset group; check its checkbox.
     kids = export_util._children_texts(dlg)
@@ -109,14 +124,19 @@ def export_filament_zip(session, out_dir: Path):
                   if "snapmaker pla snapspeed" in (t or "").lower()), None)
     if group is not None:
         gr = group[1]
+        dlog(f"group={group[0]!r} rect={gr}")
         winutil.real_click_screen(gr[0] - 15, (gr[1] + gr[3]) // 2)
         time.sleep(0.8)
+    else:
+        dlog("preset group row missing")
     # OK (its rect moves when the dialog grows).
     kids = export_util._children_texts(dlg)
     okb = next((r for t, r, _h in kids if (t or "").strip().lower() == "ok"),
                None)
     if okb is None:
+        dlog("OK button missing")
         return False, None, names
+    dlog(f"OK rect={okb}")
     winutil.real_click_screen((okb[0] + okb[2]) // 2, (okb[1] + okb[3]) // 2)
     time.sleep(1.5)
     # Optional Info prompt (no selection): answer Yes.
@@ -128,6 +148,7 @@ def export_filament_zip(session, out_dir: Path):
                                               (rr[1] + rr[3]) // 2)
                     time.sleep(1.0)
                     break
+    dlog("info prompt handled (if any)")
     # "Choose a directory" native picker: set the Folder edit, Select Folder.
     folder = None
     deadline = time.monotonic() + 8
@@ -140,7 +161,9 @@ def export_filament_zip(session, out_dir: Path):
             break
         time.sleep(0.5)
     if not folder:
+        dlog("no Choose a directory dialog")
         return False, None, names
+    dlog(f"folder dialog={folder:#x}")
     kids = export_util._children_texts(folder)
     edits = [(r, h) for t, r, h in kids
              if winutil.window_class(h) == "Edit"]
