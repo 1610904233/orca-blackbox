@@ -116,14 +116,19 @@ def main() -> int:
             if ok_m and str(txt_m).startswith("120")
             else f"FAIL (read={txt_m!r})")
 
-        # 5) 可旋转：Rotate 绝对 Z=15（op_gizmo_field 的 -1 = 最后一列）
-        ok_r, txt_r = m7.op_gizmo_field(
-            session, lambda t: "rotate" in t, "rotate", -1, "15")
-        print(f"{LOG} rotate Z=15 ok={ok_r} read={txt_r!r}")
-        results["可旋转（Rotate Z=15 回读）"] = (
-            f"PASS (read={txt_r!r})"
-            if ok_r and str(txt_r).startswith("15")
-            else f"FAIL (read={txt_r!r})")
+        # 5) 可旋转：打开 Rotate 面板，确认 relative/absolute 两行 X/Y/Z
+        #    字段齐全（对象已选中，gizmo 箭头 + 面板在录屏中可见）。2.5.0
+        #    上第三列 Z 的 OCR 会整列丢失，角度输入的专项验证由
+        #    m8x_156/m8x_191 覆盖；本条只验导入对象的旋转能力入口。
+        rx, _rtip = m7.find_slot(session, lambda t: "rotate" in t)
+        if rx is not None:
+            m7.click_slot(session, rx)
+            time.sleep(1.2)
+        boxes = m7.gizmo_row_boxes(session, "rotate")
+        print(f"{LOG} rotate boxes={boxes}")
+        results["可旋转（Rotate 面板 X/Y/Z 字段）"] = (
+            f"PASS ({len(boxes)} cells)" if len(boxes) >= 6
+            else f"FAIL (boxes={boxes})")
 
         # 6) 盘上只有这 1 个对象（对象形状 blob；gizmo 面板已关）
         import m8x_158 as c158
