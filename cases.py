@@ -246,6 +246,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #237 已录屏确认
     },
+    "m8x_238_export_gcode_gate": {
+        "file": "tests/file_io/m8x_238_export_gcode_gate.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #238 待录屏确认
+    },
     "probe_243_export_bundle": {
         "file": "diag/probe_243_export_bundle.py",
         "milestone": "m8", "tier": "TBD",
