@@ -40,7 +40,7 @@ PROCESS_EXPECTED = {
     "0.24mm Standard @Snapmaker U1 (0.4 nozzle) - FLOW-TEST": ["60"],
 }
 MACHINE_NAME = "m8x_237_printer"
-MACHINE_HEIGHT = "250.00"
+MACHINE_HEIGHT = "270.06"
 
 
 def user_presets(datadir: Path):
@@ -427,7 +427,7 @@ def create_user_printer_preset(session, datadir: Path):
     winutil.force_set_foreground(dlg)
     time.sleep(0.3)
     # Printable height -> 250.00
-    winutil.real_click_with_foreground(dlg, 872, 347)
+    winutil.real_click_with_foreground(dlg, 867, 379)
     time.sleep(0.3)
     mdu._send_keys([(0x11, False), (0x41, False), (0x41, True),
                     (0x11, True)])
@@ -437,14 +437,17 @@ def create_user_printer_preset(session, datadir: Path):
     time.sleep(0.3)
     mdu._send_keys([(0x0D, False), (0x0D, True)])
     time.sleep(1.0)
-    # Save current Machine (floppy in the settings dialog top bar)
+    # Save current Machine (floppy in the settings dialog top bar). The
+    # dialog title is "Save Machine as" (manual video 12-08), not "Save
+    # preset" — accept ANY newly appeared #32770.
+    import process_panel as pp
+    known = pp.top_dialog_set(session)
     winutil.real_click_with_foreground(dlg, 1184, 272)
     time.sleep(1.2)
-    sdlg = next((h for c, t, r, h in mixing_util.toplevel(session.pid)
-                 if c == "#32770"
-                 and "save preset" in (t or "").lower()), None)
+    sdlg, stitle = m5g.wait_new_dialog(session, known)
+    print(f"{LOG} save dialog title={stitle!r} hwnd={sdlg}")
     if not sdlg:
-        print(f"{LOG} save preset dialog not found")
+        print(f"{LOG} save machine dialog not found")
         return None
     er, eh = m5g.dialog_edit(sdlg)
     if not eh:
@@ -522,7 +525,7 @@ def main() -> int:
             else f"FAIL (missing={missing})")
         if not missing:
             machine = create_user_printer_preset(session, datadir)
-            results["用户机器预设（Printable height=250）"] = (
+            results["用户机器预设（Printable height=270.06）"] = (
                 f"PASS ({MACHINE_NAME})" if machine else "FAIL")
             if not machine:
                 results["s1 app alive"] = (
@@ -592,7 +595,7 @@ def main() -> int:
                 print(f"{LOG} printer bundle entries={enames}")
                 print(f"{LOG} machine preset in bundle={blob[:300]!r}")
                 results["机器配置包含用户打印机预设/数值"] = (
-                    f"PASS ({MACHINE_NAME}, 250mm)" if hit and "250" in blob
+                    f"PASS ({MACHINE_NAME}, {MACHINE_HEIGHT}mm)" if hit and MACHINE_HEIGHT in blob
                     else f"FAIL (entries={enames})")
         results["s1 app alive"] = "PASS" if session.alive() else "FAIL"
     finally:
