@@ -59,11 +59,60 @@ def export_states(session):
     _rect, hmenu = sm
     rows = topbar_util.menu_items(hmenu)
     print(f"{LOG} export rows: {[(l, hex(st)) for _i, l, st in rows]}")
+    time.sleep(1.5)   # keep the File->Export submenu visible for the video
     out = {l: st for _i, l, st in rows if l.strip()}
     topbar_util.close_menu_windows(session.pid)
     m7.dismiss_menus(session)
     time.sleep(0.5)
     return out
+
+
+def topbar_export_dropdown(session, tag):
+    """Open the topbar print/export dropdown and inspect the Export row.
+
+    This is the UI action the recording must show: click the arrow left of
+    the main Print/Export button, keep the SidePopup visible, and read the
+    Export row's enabled state (plus the main button's)."""
+    from harness import export_util, winutil
+
+    opt, main = export_util.find_print_buttons(session.hwnd)
+    info = {"popup": None, "rows": [], "export_enabled": None,
+            "main_enabled": None, "main_text": main[0] if main else None}
+    print(f"{LOG} {tag} topbar opt={opt and opt[1]} "
+          f"main={main and (main[0], main[1])}")
+    if not opt:
+        return info
+    export_util._click_center(session, opt[1])
+    popup = export_util.wait_popup(session.pid, timeout_s=4.0)
+    info["popup"] = popup[2] if popup else None
+    if popup:
+        rows = export_util._children_texts(popup[3])
+        info["rows"] = [(t, r, h) for t, r, h in rows]
+        print(f"{LOG} {tag} topbar popup rows: "
+              f"{[(t, r) for t, r, _h in rows]}")
+        time.sleep(2.5)   # keep the dropdown visible for the recording
+        erow = next(((t, r, h) for t, r, h in rows
+                     if "export" in (t or "").lower()), None)
+        if erow:
+            info["export_row"] = erow
+            info["export_enabled"] = bool(
+                winutil.user32.IsWindowEnabled(erow[2]))
+        if main:
+            info["main_enabled"] = bool(
+                winutil.user32.IsWindowEnabled(main[2]))
+        print(f"{LOG} {tag} export_enabled={info['export_enabled']} "
+              f"main_enabled={info['main_enabled']}")
+        for _ in range(2):
+            winutil.user32.keybd_event(0x1B, 0, 0, 0)
+            time.sleep(0.08)
+            winutil.user32.keybd_event(0x1B, 0, 2, 0)
+            time.sleep(0.3)
+        try:
+            import m7_common as m7
+            m7.dismiss_menus(session)
+        except Exception:
+            pass
+    return info
 
 
 def switch_to_prepare(session):
@@ -119,6 +168,17 @@ def main() -> int:
         if not results["模型载入（未切片）"].startswith("PASS"):
             return m7.m7_verdict(results)
 
+        pre_top = topbar_export_dropdown(session, "pre")
+        results["未切片：顶栏 Export 下拉可打开"] = (
+            "PASS" if pre_top["popup"] else "FAIL")
+        results["未切片：顶栏 Export 项灰置"] = (
+            "PASS (row/main disabled)"
+            if (pre_top.get("export_enabled") is False
+                or pre_top.get("main_enabled") is False)
+            else f"FAIL (export_enabled={pre_top.get('export_enabled')}, "
+                 f"main_enabled={pre_top.get('main_enabled')}, "
+                 f"rows={[(t) for t, _r, _h in pre_top['rows']]})")
+
         before = export_states(session)
         results["导出菜单可打开"] = "PASS" if before else "FAIL"
         if not before:
@@ -146,6 +206,17 @@ def main() -> int:
         results["切片后切回 Prepare"] = "PASS" if prep_ok else "FAIL"
         if not prep_ok:
             return m7.m7_verdict(results)
+
+        post_top = topbar_export_dropdown(session, "post")
+        results["切片后：顶栏 Export 下拉可打开"] = (
+            "PASS" if post_top["popup"] else "FAIL")
+        results["切片后：顶栏 Export 项可用"] = (
+            "PASS (row/main enabled)"
+            if (post_top.get("export_enabled") is True
+                and post_top.get("main_enabled") is True)
+            else f"FAIL (export_enabled={post_top.get('export_enabled')}, "
+                 f"main_enabled={post_top.get('main_enabled')}, "
+                 f"rows={[(t) for t, _r, _h in post_top['rows']]})")
 
         after = export_states(session)
         results["切片后导出菜单可打开"] = "PASS" if after else "FAIL"
