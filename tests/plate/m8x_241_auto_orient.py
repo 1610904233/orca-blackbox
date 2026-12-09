@@ -179,6 +179,20 @@ def object_rows(session):
         return 0
     y0, y1 = proc[1][1] - 8, proc[1][3] + 8
 
+    def tree_words(session, ty0, ty1):
+        """Tree-band OCR, psm 3 + psm 11 union. psm 3 drops short rows
+        ('Cube' at conf 96 becomes invisible); psm 11 reads them but is
+        sparse — the union keeps both long and short object names."""
+        from harness import mix_dialog_util as mdu
+        from harness.anchors import capture_bgr
+        img = capture_bgr(session)
+        crop = img[ty0:ty1, 0:430]
+        out = []
+        for psm in (3, 11):
+            out += [(w[0], w[1], w[2] + ty0, w[3], w[4])
+                    for w in mdu.ocr_words_img(crop, scale=3, psm=psm)]
+        return out
+
     def count(words):
         outside = next((w for w in words if "outside" in w[0].lower()), None)
         if not outside:
@@ -213,7 +227,7 @@ def object_rows(session):
                   f"cand={[(w[0], w[2]) for w in cand]}")
         return len(named), plate
 
-    words = c152._ocr_band(session, y1 + 2, 800)
+    words = tree_words(session, y1 + 2, 800)
     if not any(w[0].lower() == "plate" or "outside" in w[0].lower()
                for w in words):
         # Not on the Objects page yet: only then click its tab (the active
@@ -226,7 +240,7 @@ def object_rows(session):
         time.sleep(0.3)
         winutil.real_click_screen(cx, cy)
         time.sleep(1.2)
-        words = c152._ocr_band(session, y1 + 2, 800)
+        words = tree_words(session, y1 + 2, 800)
 
     n, plate = count(words)
     if n == 0 and plate:
@@ -237,7 +251,7 @@ def object_rows(session):
         time.sleep(0.3)
         winutil.real_click_screen(px, py)
         time.sleep(1.2)
-        words = c152._ocr_band(session, y1 + 2, 800)
+        words = tree_words(session, y1 + 2, 800)
         n, _plate2 = count(words)
     print(f"{LOG} object rows={n} (plate_anchor={bool(plate)})")
     return n

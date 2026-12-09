@@ -88,12 +88,19 @@ def main() -> int:
             return m7.m7_verdict(results)
         items = c241.parse_project(proj)
         print(f"{LOG} project items={items}")
-        on_bed = (len(items) == 1
-                  and items[0]["dims"] == (20.0, 20.0, 20.0)
-                  and abs(items[0]["min_z"]) <= 0.5
-                  and items[0]["contact"] >= 350)
-        results["模型贴合盘面（20×20×20，贴盘 400mm²）"] = (
-            f"PASS ({items[0]})" if on_bed and items
+
+        def _cube_on_bed(it):
+            # Orca's default primitive cube is 27 mm — assert the SHAPE and
+            # that the bottom face is fully on the bed, not a size constant.
+            d = it["dims"]
+            return (abs(d[0] - d[1]) <= 0.1 and abs(d[1] - d[2]) <= 0.1
+                    and d[0] >= 5
+                    and abs(it["min_z"]) <= 0.5
+                    and it["contact"] >= 0.9 * d[0] * d[1])
+
+        on_bed = len(items) == 1 and _cube_on_bed(items[0])
+        results["模型贴合盘面（立方体，底面全贴盘）"] = (
+            f"PASS ({items[0]})" if on_bed
             else f"FAIL (items={items})")
 
         sel = m7.object_selected(session)
