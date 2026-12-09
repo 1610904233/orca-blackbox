@@ -88,36 +88,29 @@ def main() -> int:
         for h, cls, title, rect in top_windows(session.pid):
             print(f"{LOG} TOP hwnd={h:#x} cls={cls!r} title={title!r} "
                   f"rect={rect}")
-            try:
-                kids = export_util._children_texts(h)
-            except Exception as exc:  # noqa: BLE001
-                print(f"{LOG}   children ERR {exc}")
-                continue
-            for t, r, k in kids:
-                if t.strip():
-                    print(f"{LOG}   child {t!r} {r}")
-        # OCR each small non-main window (likely the clone dialog)
+        # dump the Clone dialog: children (class/text/rect), full OCR, image
         import numpy as np
         from harness import mix_dialog_util as mdu, winutil
         for h, cls, title, rect in top_windows(session.pid):
-            if h == session.hwnd:
+            if "clone" not in (title or "").lower():
                 continue
-            w = rect[2] - rect[0]
-            hh = rect[3] - rect[1]
-            if 150 <= w <= 900 and 80 <= hh <= 700:
-                try:
-                    cap = winutil.capture_window(h)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"{LOG} capture {h:#x} ERR {exc}")
-                    continue
-                if not cap:
-                    continue
+            print(f"{LOG} CLONE hwnd={h:#x} rect={rect}")
+            for t, r, k in export_util._children_texts(h):
+                cls_buf = ctypes.create_unicode_buffer(64)
+                winutil.user32.GetClassNameW(k, cls_buf, 64)
+                print(f"{LOG}   ctl cls={cls_buf.value!r} text={t!r} rect={r}")
+            cap = winutil.capture_window(h)
+            if cap:
                 cw, ch, bgra = cap
                 img = np.frombuffer(bgra, np.uint8).reshape(
                     ch, cw, 4)[:, :, :3]
-                words = mdu.ocr_words_img(img, scale=2, psm=6)
-                print(f"{LOG} OCR {title!r} {cw}x{ch}: "
-                      f"{[w0 for w0, *_ in words]}")
+                import cv2
+                cv2.imwrite(r"C:\coil\orca-blackbox\artifacts"
+                            r"\clone_dialog.png", img)
+                for scale, psm in ((3, 6), (3, 11), (4, 11)):
+                    words = mdu.ocr_words_img(img, scale=scale, psm=psm)
+                    print(f"{LOG} OCR s={scale} psm={psm}: "
+                          f"{[(w0, w1, w2) for w0, w1, w2, *_ in words]}")
         # close the modal dialog before the session closes
         for h, cls, title, rect in top_windows(session.pid):
             if h != session.hwnd and (rect[2] - rect[0]) < 900:
