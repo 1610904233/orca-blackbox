@@ -118,7 +118,7 @@ def main() -> int:
             return m7.m7_verdict(results)
 
         # 3) plate empty-area right click (ON the bed grid) -> Delete All
-        pre_frac = frac
+        pre_frac = frac2
         menu = open_plate_menu(session)
         results["打印板右键菜单含 Delete All"] = (
             "PASS" if menu else "FAIL")
