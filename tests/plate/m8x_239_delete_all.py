@@ -160,20 +160,31 @@ def main() -> int:
         sx, sy = m7.client(session, 600, 400)   # focus the plater canvas
         winutil.real_click_screen(sx, sy)
         time.sleep(0.6)
-        mdu._send_keys([(0x11, False), (0x5A, False), (0x5A, True),
-                        (0x11, True)])
-        time.sleep(2.5)
-        undo_frac = m7.model_colored_frac(session)
-        undo_blobs = m7.blob_count(session)
-        print(f"{LOG} after undo: frac={undo_frac:.3%} "
-              f"blobs={undo_blobs}")
+        # Delete All may push one undo entry per object; press Ctrl+Z until
+        # the plate is back near the pre-delete fraction (max 3).
+        undo_frac = 0.0
+        undo_blobs = 0
+        undos = 0
+        for _ in range(3):
+            undos += 1
+            winutil.force_set_foreground(session.hwnd)
+            mdu._send_keys([(0x11, False), (0x5A, False), (0x5A, True),
+                            (0x11, True)])
+            time.sleep(2.0)
+            undo_frac = m7.model_colored_frac(session)
+            undo_blobs = m7.blob_count(session)
+            print(f"{LOG} after undo {undos}: frac={undo_frac:.3%} "
+                  f"blobs={undo_blobs}")
+            if undo_frac >= pre_frac * 0.9:
+                break
         results["Ctrl+Z 撤销恢复"] = (
-            f"PASS (frac={undo_frac:.3%}, blobs={undo_blobs})"
+            f"PASS ({undos}x, frac={undo_frac:.3%}, blobs={undo_blobs})"
             if undo_frac > m7.EMPTY_BED_FLOOR + 0.001 and undo_blobs >= 1
-            else f"FAIL (frac={undo_frac:.3%}, blobs={undo_blobs})")
+            else f"FAIL ({undos}x, frac={undo_frac:.3%}, "
+                 f"blobs={undo_blobs})")
         results["恢复后接近删除前"] = (
-            f"PASS (frac {pre_frac:.3%}->{undo_frac:.3%})"
-            if undo_frac >= pre_frac * 0.8
+            f"PASS ({undos}x, frac {pre_frac:.3%}->{undo_frac:.3%})"
+            if undo_frac >= pre_frac * 0.9
             else f"FAIL (pre={pre_frac:.3%}, undo={undo_frac:.3%})")
 
         results["app alive"] = "PASS" if session.alive() else "FAIL"
