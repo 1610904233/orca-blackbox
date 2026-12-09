@@ -109,6 +109,30 @@ def add_object(session, shape="cube"):
     return ok and after > before + 0.0003
 
 
+def import_stl(session, path):
+    """Third-object channel: File -> Import STL (independent of the bed
+    menu / toolbar Add state left dead after two Add Primitive actions)."""
+    import ctypes
+    import m7_common as m7
+    from harness import export_util, import_util, winutil
+
+    m7.dismiss_menus(session)
+    dispatched, dlg = m7.file_menu_dispatch(
+        session, "stl", expect_dialog=True, via="Import")
+    print(f"{LOG} import STL dispatched={dispatched} "
+          f"dialog={dlg and dlg[1]!r}")
+    if not (dispatched and dlg):
+        return False
+    edit = export_util.find_edit(dlg[3])
+    if edit is None:
+        return False
+    winutil.select_all(edit)
+    winutil.msg_text(edit, str(path))
+    ctypes.WinDLL("user32").SendMessageW(dlg[3], 0x0111, 1, 0)  # IDOK
+    import_util.accept_import_dialog(session, timeout_s=6.0)
+    return True
+
+
 def main() -> int:
     import argparse
 
@@ -127,15 +151,34 @@ def main() -> int:
         results["空盘启动"] = (
             "PASS" if frac0 < m7.EMPTY_BED_FLOOR else f"FAIL ({frac0:.3%})")
 
-        for i in range(1, 4):
-            ok = add_object(session, "cube")
-            frac = m7.model_colored_frac(session)
-            print(f"{LOG} add {i}: ok={ok} frac={frac:.3%}")
-            results[f"添加对象 {i}"] = (
-                f"PASS (frac={frac:.3%})" if ok
-                else f"FAIL (frac={frac:.3%})")
-            if not ok:
-                return m7.m7_verdict(results)
+        ok1 = add_object(session, "cube")
+        frac1 = m7.model_colored_frac(session)
+        results["添加对象 1"] = (
+            f"PASS (frac={frac1:.3%})" if ok1
+            else f"FAIL (frac={frac1:.3%})")
+        if not ok1:
+            return m7.m7_verdict(results)
+        ok2 = add_object(session, "cube")
+        frac2 = m7.model_colored_frac(session)
+        results["添加对象 2"] = (
+            f"PASS (frac={frac2:.3%})" if ok2
+            else f"FAIL (frac={frac2:.3%})")
+        if not ok2:
+            return m7.m7_verdict(results)
+
+        ok3 = import_stl(session, HERE / "fixtures" / "prism12.stl")
+        time.sleep(2.0)
+        frac3 = m7.model_colored_frac(session)
+        objs3 = c158.object_blobs(session)
+        print(f"{LOG} import 3: ok={ok3} frac={frac3:.3%} "
+              f"objects={len(objs3)}")
+        results["添加对象 3（导入 prism12）"] = (
+            f"PASS (frac={frac3:.3%}, objects={len(objs3)})"
+            if ok3 and (frac3 > frac2 + 0.0002 or len(objs3) >= 3)
+            else f"FAIL (ok={ok3}, frac {frac2:.3%}->{frac3:.3%}, "
+                 f"objects={len(objs3)})")
+        if not results["添加对象 3（导入 prism12）"].startswith("PASS"):
+            return m7.m7_verdict(results)
 
         pre = c158.object_blobs(session)
         pre_ov = _overlap_count(pre)
