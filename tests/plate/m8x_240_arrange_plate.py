@@ -142,15 +142,6 @@ def object_list_count(session):
     if not (proc and adv):
         return 0
     y0, y1 = proc[1][1] - 8, proc[1][3] + 8
-    band = c152._ocr_band(session, y0, y1, scale=3)
-    objw = next((w for w in band if "bject" in w[0].lower()), None)
-    cx = objw[1] + objw[3] // 2 if objw else (proc[1][2] + adv[1][0]) // 2
-    cy = objw[2] + objw[4] // 2 if objw else (y0 + y1) // 2
-    winutil.user32.SetCursorPos(cx, cy)
-    time.sleep(0.3)
-    winutil.real_click_screen(cx, cy)
-    time.sleep(1.2)
-    words = c152._ocr_band(session, y1 + 2, 800)
 
     def _rows(ws):
         plate = next((w for w in ws if w[0].lower() == "plate"), None)
@@ -162,6 +153,23 @@ def object_list_count(session):
         return [w for w in ws
                 if lo <= w[2] <= hi and w[1] > 20
                 and w[0].lower() not in ("plate", "outside")]
+
+    words = c152._ocr_band(session, y1 + 2, 800)
+    if not any(w[0].lower() == "plate" or "outside" in w[0].lower()
+               for w in words):
+        # Not on the Objects page yet. Click its tab only in this state: once
+        # the page is active the highlighted label is invisible to OCR and
+        # the midpoint fallback lands on the Global sub-tab, which switches
+        # the sidebar back to Process (measured 12-09 after Arrange).
+        band = c152._ocr_band(session, y0, y1, scale=3)
+        objw = next((w for w in band if "bject" in w[0].lower()), None)
+        cx = objw[1] + objw[3] // 2 if objw else (proc[1][2] + adv[1][0]) // 2
+        cy = objw[2] + objw[4] // 2 if objw else (y0 + y1) // 2
+        winutil.user32.SetCursorPos(cx, cy)
+        time.sleep(0.3)
+        winutil.real_click_screen(cx, cy)
+        time.sleep(1.2)
+        words = c152._ocr_band(session, y1 + 2, 800)
 
     cand = _rows(words)
     plate = next((w for w in words if w[0].lower() == "plate"), None)
