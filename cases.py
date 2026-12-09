@@ -289,7 +289,7 @@ CASES: dict[str, dict] = {
     "m8x_246_fix_model": {
         "file": "tests/plate/m8x_246_fix_model.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #246 待录屏确认
+        "suite": "regression", "enabled": True,  # #246 已录屏确认
     },
     "probe_250_clone": {
         "file": "diag/probe_250_clone.py",
