@@ -18,6 +18,8 @@ for _g in sorted((HERE / "tests").iterdir()):
 LOG = "[m8x240]"
 # conservative visible-plate client rect on the 1920x1032 maximized layout
 PLATE = (930, 360, 1420, 720)
+# bottom-right notification stack (collision / object info cards)
+WARN = (1520, 755, 1915, 945)
 
 
 def _overlap(a, b):
@@ -36,6 +38,25 @@ def _overlap_count(objs):
         for j in range(i + 1, len(bs)):
             if _overlap(bs[i], bs[j]):
                 n += 1
+    return n
+
+
+def clash_warning_count(session):
+    """Count the app's own 'is too close to others' clash cards.
+
+    The screen blobs merge while projected objects sit next to each other, so
+    they can neither count objects nor prove 3D separation after Arrange. The
+    app's collision detector does: it raises one card per clashing object
+    before Arrange and clears them once the objects are laid out apart.
+    Measured 12-09: pre=2 ('prism12.stl', 'Cube'), post=0."""
+    from harness import mix_dialog_util as mdu
+    from harness.anchors import capture_bgr
+    img = capture_bgr(session)
+    crop = img[WARN[1]:WARN[3], WARN[0]:WARN[2]]
+    words = mdu.ocr_words_img(crop, scale=3, psm=6)
+    txt = " ".join(w[0] for w in words).lower()
+    n = txt.count("too close")
+    print(f"{LOG} clash cards={n} text={txt[:100]!r}")
     return n
 
 
@@ -240,16 +261,17 @@ def main() -> int:
         n_list = object_list_count(session)
         pre = c158.object_blobs(session)
         pre_ov = _overlap_count(pre)
+        pre_warn = clash_warning_count(session)
         print(f"{LOG} before Arrange: list_rows={n_list} blobs={len(pre)} "
-              f"overlaps={pre_ov} boxes={_boxes(pre)}")
+              f"overlaps={pre_ov} warnings={pre_warn} boxes={_boxes(pre)}")
         results["盘上 3 个对象（前置）"] = (
             f"PASS (list rows={n_list})" if n_list >= 3
             else f"FAIL (list rows={n_list})")
         results["前置重叠/粘连（证据）"] = (
-            f"PASS (blobs={len(pre)}, overlaps={pre_ov})"
-            if n_list >= 3 and (len(pre) < 3 or pre_ov > 0)
-            else f"FAIL (blobs={len(pre)}, overlaps={pre_ov})")
-        if n_list < 3:
+            f"PASS (blobs={len(pre)}, warnings={pre_warn})"
+            if n_list >= 3 and pre_warn > 0
+            else f"FAIL (blobs={len(pre)}, warnings={pre_warn})")
+        if n_list < 3 or pre_warn == 0:
             return m7.m7_verdict(results)
 
         menu = open_plate_menu(session)
@@ -264,31 +286,33 @@ def main() -> int:
         if not clicked:
             return m7.m7_verdict(results)
 
-        # wait for the re-layout
+        # wait for the re-layout + the app's clash detector to re-evaluate
         post = pre
-        post_ov = pre_ov
+        post_warn = pre_warn
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            post = c158.object_blobs(session)
-            post_ov = _overlap_count(post)
-            print(f"{LOG} after Arrange: objects={len(post)} "
-                  f"overlaps={post_ov} boxes={_boxes(post)}")
-            if len(post) >= 3 and post_ov == 0:
-                break
             time.sleep(1.0)
+            post = c158.object_blobs(session)
+            post_warn = clash_warning_count(session)
+            print(f"{LOG} after Arrange: objects={len(post)} "
+                  f"overlaps={_overlap_count(post)} warnings={post_warn} "
+                  f"boxes={_boxes(post)}")
+            if _boxes(post) != _boxes(pre) and post_warn == 0:
+                break
 
+        n_after = object_list_count(session)
         results["Arrange 后 3 个对象仍在"] = (
-            f"PASS ({len(post)})" if len(post) >= 3
-            else f"FAIL (objects={len(post)})")
+            f"PASS (list rows={n_after})" if n_after >= 3
+            else f"FAIL (list rows={n_after})")
         results["Arrange 后两两不重叠"] = (
-            f"PASS ({post_ov} overlapping pairs)" if post_ov == 0
-            else f"FAIL ({post_ov} overlapping pairs)")
-        in_bounds = all(PLATE[0] <= cx <= PLATE[2]
-                        and PLATE[1] <= cy <= PLATE[3]
-                        for cx, cy, *_ in post)
+            f"PASS (app clash cards=0)" if post_warn == 0
+            else f"FAIL (app clash cards={post_warn})")
+        in_bounds = all(PLATE[0] <= x0 and x1 <= PLATE[2]
+                        and PLATE[1] <= y0 and y1 <= PLATE[3]
+                        for _cx, _cy, x0, y0, x1, y1, *_ in post)
         results["全部位于盘面内"] = (
-            "PASS" if in_bounds
-            else f"FAIL (objects={[(x, y) for x, y, *_ in post]})")
+            "PASS" if in_bounds and post
+            else f"FAIL (boxes={_boxes(post)})")
         changed = _boxes(post) != _boxes(pre)
         results["布局发生变化"] = "PASS" if changed else "FAIL (identical boxes)"
         results["app alive"] = "PASS" if session.alive() else "FAIL"
