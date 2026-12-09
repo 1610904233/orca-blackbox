@@ -183,7 +183,13 @@ def object_rows(session):
         outside = next((w for w in words if "outside" in w[0].lower()), None)
         if not outside:
             return 0, None
-        plate = next((w for w in words if w[0].lower() == "plate"), None)
+        # The Plate row must be ABOVE Outside: once selected it is unreadable
+        # and the only 'plate' token left is the 'Plate Settings' header far
+        # below, which would invert the row window (measured 17:55).
+        plate = next((w for w in words
+                      if w[2] < outside[2]
+                      and (w[0].lower() == "plate"
+                           or w[0].lower().startswith("plate "))), None)
         search = next((w for w in words if w[0].lower() == "search"), None)
         hi = outside[2] - 6
         if plate:
@@ -202,6 +208,9 @@ def object_rows(session):
         named = [cl for cl in clusters
                  if any(any(ch.isalpha() for ch in w[0]) and len(w[0]) >= 3
                         for w in cl)]
+        if not named and cand:
+            print(f"{LOG} rows: no named cluster in [{lo},{hi}] "
+                  f"cand={[(w[0], w[2]) for w in cand]}")
         return len(named), plate
 
     words = c152._ocr_band(session, y1 + 2, 800)
