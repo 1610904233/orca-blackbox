@@ -274,7 +274,7 @@ CASES: dict[str, dict] = {
     "m8x_243_add_primitive": {
         "file": "tests/plate/m8x_243_add_primitive.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #243 待录屏确认
+        "suite": "regression", "enabled": True,  # #243 已录屏确认
     },
     "probe_243_export_bundle": {
         "file": "diag/probe_243_export_bundle.py",
