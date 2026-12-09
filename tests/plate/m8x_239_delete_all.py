@@ -162,6 +162,13 @@ def main() -> int:
         time.sleep(0.6)
         # Delete All may push one undo entry per object; press Ctrl+Z until
         # the plate is back near the pre-delete fraction (max 3).
+        # Focus the plater FIRST: force_set_foreground alone does not give
+        # the canvas keyboard focus, and Ctrl+Z is then swallowed.
+        winutil.force_set_foreground(session.hwnd)
+        time.sleep(0.4)
+        sx, sy = m7.client(session, 600, 400)
+        winutil.real_click_screen(sx, sy)
+        time.sleep(0.6)
         undo_frac = 0.0
         undo_blobs = 0
         undos = 0
