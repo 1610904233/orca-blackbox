@@ -31,7 +31,8 @@ def open_plate_menu(session):
     from harness import topbar_util, winutil
 
     winutil.force_set_foreground(session.hwnd)
-    for cx, cy in ((900, 400), (1000, 360), (850, 500), (980, 520)):
+    for cx, cy in ((1090, 560), (1050, 600), (1000, 620),
+                   (1150, 620), (1050, 650), (1100, 680)):
         sx, sy = m7.client(session, cx, cy)
         winutil.user32.SetCursorPos(sx, sy)
         time.sleep(0.3)
