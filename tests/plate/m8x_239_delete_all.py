@@ -20,6 +20,53 @@ LOG = "[m8x239]"
 MODEL = HERE / "fixtures" / "cube20.stl"
 
 
+def open_plate_menu(session):
+    """Right-click an EMPTY spot ON the plate (not the gray background).
+
+    The shared m7.open_context_menu(bed) points are calibrated for a
+    different layout (x≈490 = off the plate on 2.5.0 maximized), so they
+    return the outside menu (Add Primitive/Show Labels). The plate menu with
+    Select All/Delete All requires a point inside the bed grid."""
+    import m7_common as m7
+    from harness import topbar_util, winutil
+
+    winutil.force_set_foreground(session.hwnd)
+    for cx, cy in ((900, 400), (1000, 360), (850, 500), (980, 520)):
+        sx, sy = m7.client(session, cx, cy)
+        winutil.user32.SetCursorPos(sx, sy)
+        time.sleep(0.3)
+        winutil.real_click_screen(sx, sy)
+        time.sleep(0.4)
+        for _try in range(2):
+            winutil.real_right_click_screen(sx, sy)
+            found = None
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline and not found:
+                for m in topbar_util._enum_menu_windows(session.pid):
+                    rect, hwnd = m[:4], m[4]
+                    if (rect[0] - 30 <= sx <= rect[2] + 30
+                            and rect[1] - 30 <= sy <= rect[3] + 30):
+                        found = (hwnd, topbar_util.menu_hmenu(hwnd))
+                        break
+                if not found:
+                    time.sleep(0.25)
+            if not found:
+                print(f"{LOG} plate right-click @({cx},{cy}) try{_try + 1}: no menu")
+                time.sleep(0.5)
+                continue
+            hwnd, hmenu = found
+            labels = [l for _i, l in m7.list_menu(hmenu)]
+            print(f"{LOG} plate menu @({cx},{cy}) rows={labels}")
+            if any("delete all" in (l or "").lower() for l in labels):
+                time.sleep(1.5)   # keep the menu visible for the recording
+                return hwnd, hmenu
+            topbar_util.close_menu_windows(session.pid)
+            m7.dismiss_menus(session)
+            break
+        time.sleep(0.5)
+    return None
+
+
 def main() -> int:
     import argparse
 
@@ -77,13 +124,22 @@ def main() -> int:
         if not results["添加第二个对象"].startswith("PASS"):
             return m7.m7_verdict(results)
 
-        # 3) plate empty-area right click -> Delete All
+        # 3) plate empty-area right click (ON the bed grid) -> Delete All
         pre_frac = frac2
-        deleted = m7.context_click_row(
-            session, "bed", "Delete All",
-            success_fn=lambda: m7.model_colored_frac(session)
-            < m7.EMPTY_BED_FLOOR,
-            label="bed-delete-all")
+        menu = open_plate_menu(session)
+        results["打印板右键菜单含 Delete All"] = (
+            "PASS" if menu else "FAIL")
+        deleted = False
+        if menu:
+            hwnd, hmenu = menu
+            if m7.click_menu_row(session, hwnd, hmenu, "Delete All") is not None:
+                deadline = time.monotonic() + 12
+                while time.monotonic() < deadline:
+                    if m7.model_colored_frac(session) < m7.EMPTY_BED_FLOOR:
+                        deleted = True
+                        break
+                    time.sleep(1.0)
+            m7.dismiss_menus(session)
         results["右键「Delete All」清空盘面"] = (
             "PASS" if deleted else "FAIL")
         post_frac = m7.model_colored_frac(session)
