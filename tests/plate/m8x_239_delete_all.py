@@ -174,7 +174,8 @@ def main() -> int:
         undos = 0
         for _ in range(3):
             undos += 1
-            winutil.force_set_foreground(session.hwnd)
+            # Do NOT re-grant foreground here: SetForegroundWindow moves the
+            # keyboard focus off the canvas and Ctrl+Z is swallowed.
             mdu._send_keys([(0x11, False), (0x5A, False), (0x5A, True),
                             (0x11, True)])
             time.sleep(2.0)
