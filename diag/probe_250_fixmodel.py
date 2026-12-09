@@ -119,23 +119,34 @@ def main() -> int:
         words = mdu.ocr_words_img(crop, scale=3, psm=6)
         print(f"{LOG} notify: {' '.join(w0 for w0, *_ in words)}")
 
-        pt = m7.select_object_strict(session)
-        print(f"{LOG} select={pt}")
-        if not pt:
-            return 1
-        sx, sy = m7.client(session, pt[0], pt[1])
-        winutil.force_set_foreground(session.hwnd)
-        winutil.user32.SetCursorPos(sx, sy)
-        time.sleep(0.3)
-        winutil.real_click_screen(sx, sy)
-        time.sleep(0.6)
-        winutil.real_right_click_screen(sx, sy)
-        got = c152._poll_menu_at(session, sx, sy, timeout_s=4.0)
+        print(f"{LOG} info before: {m7.object_info_text(session)[:120]!r}")
+
+        # The broken cube renders as a white wireframe at the plate centre;
+        # select_object_strict's blob vote picks the info panel instead
+        # (measured 18:14: clicked (1649,942)). Scan centre points instead.
+        got = None
+        for cx, cy in ((1173, 536), (1173, 520), (1160, 530), (1185, 530),
+                       (1173, 550), (1150, 545), (1195, 545)):
+            sx, sy = m7.client(session, cx, cy)
+            winutil.force_set_foreground(session.hwnd)
+            winutil.user32.SetCursorPos(sx, sy)
+            time.sleep(0.3)
+            winutil.real_click_screen(sx, sy)
+            time.sleep(0.5)
+            winutil.real_right_click_screen(sx, sy)
+            cand = c152._poll_menu_at(session, sx, sy, timeout_s=2.5)
+            if not cand:
+                continue
+            rows = [l for _i, l in m7.list_menu(cand[1])]
+            if any("fix model" in (r or "").lower() for r in rows):
+                print(f"{LOG} object menu @({cx},{cy}) rows={rows[:8]} ...")
+                got = cand
+                break
+            print(f"{LOG} @({cx},{cy}) non-object menu {rows[:4]}")
+            m7.dismiss_menus(session)
         if not got:
             print(f"{LOG} no object menu")
             return 1
-        rows = [l for _i, l in m7.list_menu(got[1])]
-        print(f"{LOG} object menu rows={rows[:8]} ...")
         idx = m7.click_menu_row(session, got[0], got[1], "Fix Model")
         print(f"{LOG} fix-model row idx={idx}")
         if idx is None:
@@ -175,6 +186,7 @@ def main() -> int:
                         time.sleep(1.0)
                         break
         time.sleep(2.0)
+        print(f"{LOG} info after: {m7.object_info_text(session)[:120]!r}")
 
         p1 = Path(args.datadir).parent / "probe_246_p1.3mf"
         if p1.exists():
