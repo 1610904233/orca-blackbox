@@ -291,6 +291,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "TBD",
         "suite": None, "enabled": True,
     },
+    "probe_250_fixmodel": {
+        "file": "diag/probe_250_fixmodel.py",
+        "milestone": "m8", "tier": "TBD",
+        "suite": None, "enabled": True,
+    },
     "probe_243_export_bundle": {
         "file": "diag/probe_243_export_bundle.py",
         "milestone": "m8", "tier": "TBD",
