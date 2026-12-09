@@ -304,7 +304,7 @@ CASES: dict[str, dict] = {
     "m8x_249_add_part": {
         "file": "tests/plate/m8x_249_add_part.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #249 待录屏确认
+        "suite": "regression", "enabled": True,  # #249 已录屏确认
     },
     "probe_250_clone": {
         "file": "diag/probe_250_clone.py",
