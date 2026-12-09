@@ -161,6 +161,79 @@ def save_project(session, path):
     return m7.save_project_as(session, path)
 
 
+def object_rows(session):
+    """Count object rows under Plate 1 in the Objects tab.
+
+    The Plate row becomes unreadable to OCR once it is selected (clicking it
+    to expand highlights it), so the row window falls back to search-box ->
+    Outside and counts only y-clusters that contain a real name token. A
+    stray '1' from the (unreadable) Plate row is a digit-only cluster and is
+    dropped."""
+    import m8x_152 as c152
+    from harness import export_util, winutil
+
+    rows = export_util._children_texts(session.hwnd)
+    proc = next(((t, r) for t, r, h in rows if t.strip() == "Process"), None)
+    adv = next(((t, r) for t, r, h in rows if t.strip() == "Advanced"), None)
+    if not (proc and adv):
+        return 0
+    y0, y1 = proc[1][1] - 8, proc[1][3] + 8
+
+    def count(words):
+        outside = next((w for w in words if "outside" in w[0].lower()), None)
+        if not outside:
+            return 0, None
+        plate = next((w for w in words if w[0].lower() == "plate"), None)
+        search = next((w for w in words if w[0].lower() == "search"), None)
+        hi = outside[2] - 6
+        if plate:
+            lo = plate[2] + 13
+        elif search:
+            lo = search[2] + 16
+        else:
+            lo = hi - 120
+        cand = [w for w in words if lo <= w[2] <= hi and w[1] > 20]
+        clusters = []
+        for w in sorted(cand, key=lambda w: w[2]):
+            if not clusters or w[2] - clusters[-1][-1][2] > 10:
+                clusters.append([w])
+            else:
+                clusters[-1].append(w)
+        named = [cl for cl in clusters
+                 if any(any(ch.isalpha() for ch in w[0]) and len(w[0]) >= 3
+                        for w in cl)]
+        return len(named), plate
+
+    words = c152._ocr_band(session, y1 + 2, 800)
+    if not any(w[0].lower() == "plate" or "outside" in w[0].lower()
+               for w in words):
+        # Not on the Objects page yet: only then click its tab (the active
+        # label is invisible to OCR; a fallback click hits Global).
+        band = c152._ocr_band(session, y0, y1, scale=3)
+        objw = next((w for w in band if "bject" in w[0].lower()), None)
+        cx = objw[1] + objw[3] // 2 if objw else (proc[1][2] + adv[1][0]) // 2
+        cy = objw[2] + objw[4] // 2 if objw else (y0 + y1) // 2
+        winutil.user32.SetCursorPos(cx, cy)
+        time.sleep(0.3)
+        winutil.real_click_screen(cx, cy)
+        time.sleep(1.2)
+        words = c152._ocr_band(session, y1 + 2, 800)
+
+    n, plate = count(words)
+    if n == 0 and plate:
+        px = plate[1] + plate[3] // 2
+        py = plate[2] + plate[4] // 2
+        print(f"{LOG} object list: expand Plate @({px},{py})")
+        winutil.user32.SetCursorPos(px, py)
+        time.sleep(0.3)
+        winutil.real_click_screen(px, py)
+        time.sleep(1.2)
+        words = c152._ocr_band(session, y1 + 2, 800)
+        n, _plate2 = count(words)
+    print(f"{LOG} object rows={n} (plate_anchor={bool(plate)})")
+    return n
+
+
 def main() -> int:
     import argparse
 
@@ -181,7 +254,7 @@ def main() -> int:
 
         ok1 = c240.import_stl(session, FIXTURE)
         time.sleep(2.4)
-        n1 = c240.object_list_count(session)
+        n1 = object_rows(session)
         print(f"{LOG} import 1: ok={ok1} rows={n1}")
         results["导入对象 1"] = (
             f"PASS (rows={n1})" if ok1 and n1 >= 1
@@ -191,7 +264,7 @@ def main() -> int:
 
         ok2 = c240.import_stl(session, FIXTURE)
         time.sleep(2.4)
-        n2 = c240.object_list_count(session)
+        n2 = object_rows(session)
         print(f"{LOG} import 2: ok={ok2} rows={n2}")
         results["导入对象 2"] = (
             f"PASS (rows={n2})" if ok2 and n2 >= 2
