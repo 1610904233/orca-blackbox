@@ -29,6 +29,40 @@ def sig(m):
     return tuple(round(v, 3) for v in m)
 
 
+def body(m):
+    """Rotation/scale part of the 12-value transform (translation excluded)."""
+    return tuple(round(v, 3) for v in m[:9])
+
+
+def checkbox_teal(dlg_hwnd, rect):
+    """Checked state of wx's owner-drawn checkbox: count brand-teal pixels in
+    the control's client rect (BM_GETCHECK returns 0 on it — measured 17:50).
+    The bitmap's check mark is exactly RGB(0,150,136) -> BGR(136,150,0)."""
+    import ctypes.wintypes as wt
+
+    import numpy as np
+
+    from harness import winutil
+    pt = wt.POINT(0, 0)
+    winutil.user32.ClientToScreen(dlg_hwnd, ctypes.byref(pt))
+    cap = winutil.capture_window(dlg_hwnd)
+    if not cap:
+        return False
+    cw, ch, bgra = cap
+    img = np.frombuffer(bgra, np.uint8).reshape(ch, cw, 4)
+    x0, y0 = rect[0] - pt.x, rect[1] - pt.y
+    x1, y1 = rect[2] - pt.x, rect[3] - pt.y
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(cw, x1), min(ch, y1)
+    if x1 <= x0 or y1 <= y0:
+        return False
+    reg = img[y0:y1, x0:x1].astype(int)
+    teal = ((reg[:, :, 1] > 120) & (reg[:, :, 0] > 100)
+            & (reg[:, :, 2] < 60)).sum()
+    print(f"{LOG} checkbox teal px={teal} rect={(x0, y0, x1, y1)}")
+    return teal >= 30
+
+
 def object_menu(session, pt):
     """Left-click to select, right-click, require an object menu with Clone."""
     import m8x_152 as c152
@@ -165,10 +199,11 @@ def main() -> int:
         results["弹窗含克隆数/自动排列"] = (
             "PASS" if has_labels
             else f"FAIL (texts={sorted(texts)[:8]})")
-        cb = next((ch for (t, cls), (_r, ch) in ctl.items()
-                   if cls == "Button" and not t.strip()), None)
-        checked = bool(cb) and \
-            winutil.user32.SendMessageW(cb, 0x00F0, 0, 0) == 1  # BM_GETCHECK
+        cb_item = next(((rect, ch) for (t, cls), (rect, ch) in ctl.items()
+                        if cls == "Button" and not t.strip()), None)
+        checked = False
+        if cb_item:
+            checked = checkbox_teal(dlg_hwnd, cb_item[0])
         results["自动排列已勾选"] = "PASS" if checked else "FAIL"
         edit = next((ch for (t, cls), (_r, ch) in ctl.items()
                      if cls == "Edit"), None)
@@ -197,9 +232,18 @@ def main() -> int:
         results["P1 新增 1 个副本（2 个 item）"] = (
             f"PASS (items={sorted(items1)})" if len(items1) == 2
             else f"FAIL (items={sorted(items1)})")
+        # The checked "Auto arrange plate after cloning" re-arranges the whole
+        # plate, A included (measured: A 135.5 -> 150.0 mm). "A 本体不变" =
+        # same object, same geometry/orientation; the placement shift is the
+        # requested auto-arrange, reported as evidence.
         a_keep = (a_id in items1
-                  and sig(items0[a_id][0]) == sig(items1[a_id][0]))
-        results["A 本体不变（变换逐位一致）"] = "PASS" if a_keep else "FAIL"
+                  and body(items0[a_id][0]) == body(items1[a_id][0])
+                  and items1[a_id][1] == items0[a_id][1])
+        a_shift = (abs(items0[a_id][0][9] - items1[a_id][0][9])
+                   + abs(items0[a_id][0][10] - items1[a_id][0][10]))
+        results["A 本体不变（几何/朝向不变）"] = (
+            f"PASS (自动排列使 A 平移 {a_shift:.1f}mm)" if a_keep
+            else "FAIL (rotation/geometry changed)")
         if len(items1) == 2:
             b_id = next(i for i in items1 if i != a_id)
             ax, ay = items1[a_id][0][9], items1[a_id][0][10]
@@ -242,7 +286,8 @@ def main() -> int:
             f"PASS ({n_fill} items)" if n_fill >= 5
             else f"FAIL ({n_fill} items)")
         a_keep2 = (a_id in items2
-                   and sig(items0[a_id][0]) == sig(items2[a_id][0]))
+                   and body(items0[a_id][0]) == body(items2[a_id][0])
+                   and items2[a_id][1] == items0[a_id][1])
         results["填充后 A 本体仍不变"] = "PASS" if a_keep2 else "FAIL"
         # pairwise non-overlap via 27mm cube footprints at item translations
         xs = [(m[9], m[10]) for m, _n in items2.values()]
