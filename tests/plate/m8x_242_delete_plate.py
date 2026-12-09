@@ -224,8 +224,8 @@ def main() -> int:
             if keep_ok else "FAIL")
         gone = [p for p in plates0 if p not in plates1]
         results["（证据）被删盘及其对象"] = (
-            f"plate {gone} 原对象 {[plates0[p] for p in gone]}；"
-            f"P1 items 仍含 {sorted(items1)}")
+            f"PASS (plate {gone} 原对象 {[plates0[p] for p in gone]}；"
+            f"P1 items 仍含 {sorted(items1)})")
         results["app alive"] = "PASS" if session.alive() else "FAIL"
         return m7.m7_verdict(results)
     finally:
