@@ -264,7 +264,7 @@ CASES: dict[str, dict] = {
     "m8x_241_auto_orient": {
         "file": "tests/plate/m8x_241_auto_orient.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #241 待录屏确认
+        "suite": "regression", "enabled": True,  # #241 已录屏确认
     },
     "probe_243_export_bundle": {
         "file": "diag/probe_243_export_bundle.py",
