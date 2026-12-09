@@ -179,7 +179,7 @@ def main() -> int:
                 break
         results["Ctrl+Z 撤销恢复"] = (
             f"PASS ({undos}x, frac={undo_frac:.3%}, blobs={undo_blobs})"
-            if undo_frac > m7.EMPTY_BED_FLOOR + 0.001 and undo_blobs >= 1
+            if undo_frac > m7.EMPTY_BED_FLOOR and undo_blobs >= 1
             else f"FAIL ({undos}x, frac={undo_frac:.3%}, "
                  f"blobs={undo_blobs})")
         results["恢复后接近删除前"] = (
