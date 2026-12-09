@@ -84,6 +84,19 @@ def mesh_stats(path):
     return out
 
 
+def repair_notice(session):
+    """OCR the repair notification card (bottom-right): '... has been
+    repaired: - broken_cube_hole.stl' (measured 18:23)."""
+    import m7_common as m7
+    from harness import mix_dialog_util as mdu
+    img = m7.capture_bgr(session)
+    crop = img[840:955, 1520:1915]
+    words = mdu.ocr_words_img(crop, scale=3, psm=6)
+    txt = " ".join(w[0] for w in words).lower()
+    print(f"{LOG} repair notice: {txt[:110]!r}")
+    return "repaired" in txt
+
+
 def open_fix_menu(session):
     """Scan centre points for an object menu with Fix Model."""
     import m7_common as m7
@@ -164,6 +177,8 @@ def main() -> int:
         time.sleep(3.0)
         info1 = m7.object_info_text(session)
         print(f"{LOG} info after: {info1[:120]!r}")
+        results["修复提示（has been repaired）"] = (
+            "PASS" if repair_notice(session) else "FAIL (no notice card)")
 
         p1 = Path(args.datadir).parent / "m8x_246_p1.3mf"
         if not c241.save_project(session, p1):
