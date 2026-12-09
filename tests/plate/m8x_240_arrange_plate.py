@@ -109,6 +109,40 @@ def add_object(session, shape="cube"):
     return ok and after > before + 0.0003
 
 
+def object_list_count(session):
+    """Count the rows under Plate 1 in the Objects tab (the projected blobs
+    merge while the objects overlap, so they cannot count the objects)."""
+    import m8x_152 as c152
+    from harness import export_util, winutil
+
+    rows = export_util._children_texts(session.hwnd)
+    proc = next(((t, r) for t, r, h in rows if t.strip() == "Process"), None)
+    adv = next(((t, r) for t, r, h in rows if t.strip() == "Advanced"), None)
+    if not (proc and adv):
+        return 0
+    y0, y1 = proc[1][1] - 8, proc[1][3] + 8
+    band = c152._ocr_band(session, y0, y1, scale=3)
+    objw = next((w for w in band if "bject" in w[0].lower()), None)
+    cx = objw[1] + objw[3] // 2 if objw else (proc[1][2] + adv[1][0]) // 2
+    cy = objw[2] + objw[4] // 2 if objw else (y0 + y1) // 2
+    winutil.user32.SetCursorPos(cx, cy)
+    time.sleep(0.3)
+    winutil.real_click_screen(cx, cy)
+    time.sleep(1.2)
+    words = c152._ocr_band(session, y1 + 2, 800)
+    plate = next((w for w in words if w[0].lower() == "plate"), None)
+    outside = next((w for w in words if "outside" in w[0].lower()), None)
+    if not plate:
+        return 0
+    lo = plate[2] + 13
+    hi = outside[2] - 6 if outside else lo + 160
+    cand = [w for w in words
+            if lo <= w[2] <= hi and w[1] > 20
+            and w[0].lower() not in ("plate", "outside")]
+    print(f"{LOG} object rows={[(w[0], w[2]) for w in cand]}")
+    return len(sorted({round(w[2] / 8) for w in cand}))
+
+
 def import_stl(session, path):
     """Third-object channel: File -> Import STL (independent of the bed
     menu / toolbar Add state left dead after two Add Primitive actions)."""
@@ -180,17 +214,19 @@ def main() -> int:
         if not results["添加对象 3（导入 prism12）"].startswith("PASS"):
             return m7.m7_verdict(results)
 
+        n_list = object_list_count(session)
         pre = c158.object_blobs(session)
         pre_ov = _overlap_count(pre)
-        print(f"{LOG} before Arrange: objects={len(pre)} overlaps={pre_ov} "
-              f"boxes={_boxes(pre)}")
+        print(f"{LOG} before Arrange: list_rows={n_list} blobs={len(pre)} "
+              f"overlaps={pre_ov} boxes={_boxes(pre)}")
         results["盘上 3 个对象（前置）"] = (
-            f"PASS ({len(pre)})" if len(pre) >= 3
-            else f"FAIL (objects={len(pre)})")
-        results["前置存在重叠（证据）"] = (
-            f"PASS ({pre_ov} pairs)" if pre_ov > 0
-            else f"FAIL (no overlap, boxes={_boxes(pre)})")
-        if len(pre) < 3:
+            f"PASS (list rows={n_list})" if n_list >= 3
+            else f"FAIL (list rows={n_list})")
+        results["前置重叠/粘连（证据）"] = (
+            f"PASS (blobs={len(pre)}, overlaps={pre_ov})"
+            if n_list >= 3 and (len(pre) < 3 or pre_ov > 0)
+            else f"FAIL (blobs={len(pre)}, overlaps={pre_ov})")
+        if n_list < 3:
             return m7.m7_verdict(results)
 
         menu = open_plate_menu(session)
