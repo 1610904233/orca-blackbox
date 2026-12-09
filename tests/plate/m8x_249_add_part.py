@@ -86,9 +86,13 @@ def project_facts(path):
 
 
 def tree_rows(session):
-    """[(text, (cx, cy))] of the Objects tree rows (psm 3+11 union)."""
+    """[(text, (cx, cy))] of the Objects tree rows (psm 3+11 union).
+
+    Switches to the Objects page when needed and expands the Plate node,
+    mirroring m8x_241.object_rows (the panel is still on Process after an
+    import)."""
     import m8x_152 as c152
-    from harness import export_util, mix_dialog_util as mdu
+    from harness import export_util, mix_dialog_util as mdu, winutil
     from harness.anchors import capture_bgr
 
     rows = export_util._children_texts(session.hwnd)
@@ -96,37 +100,78 @@ def tree_rows(session):
     adv = next(((t, r) for t, r, h in rows if t.strip() == "Advanced"), None)
     if not (proc and adv):
         return []
-    y1 = proc[1][3] + 8
-    img = capture_bgr(session)
-    crop = img[y1 + 2:800, 0:430]
-    words = []
-    for psm in (3, 11):
-        words += [(w[0], w[1], w[2] + y1 + 2, w[3], w[4])
-                  for w in mdu.ocr_words_img(crop, scale=3, psm=psm)]
-    outside = next((w for w in words if "outside" in w[0].lower()), None)
-    if not outside:
-        return []
-    plate = next((w for w in words
-                  if w[2] < outside[2] and w[0].lower() == "plate"), None)
-    search = next((w for w in words if w[0].lower() == "search"), None)
-    hi = outside[2] - 6
-    lo = (plate[2] + 13) if plate else \
-        ((search[2] + 16) if search else hi - 120)
-    cand = [w for w in words if lo <= w[2] <= hi and w[1] > 20]
-    clusters = []
-    for w in sorted(cand, key=lambda w: w[2]):
-        if not clusters or w[2] - clusters[-1][-1][2] > 10:
-            clusters.append([w])
-        else:
-            clusters[-1].append(w)
-    out = []
-    for cl in clusters:
-        named = [w for w in cl
-                 if any(ch.isalpha() for ch in w[0]) and len(w[0]) >= 2]
-        if not named:
-            continue
-        text = " ".join(w[0] for w in cl)
-        out.append((text, (60, sum(w[2] for w in cl) // len(cl) + 5)))
+    y0, y1 = proc[1][1] - 8, proc[1][3] + 8
+
+    def ocr():
+        img = capture_bgr(session)
+        crop = img[y1 + 2:800, 0:430]
+        out = []
+        for psm in (3, 11):
+            out += [(w[0], w[1], w[2] + y1 + 2, w[3], w[4])
+                    for w in mdu.ocr_words_img(crop, scale=3, psm=psm)]
+        return out
+
+    def clusters(words):
+        outside = next((w for w in words if "outside" in w[0].lower()),
+                       None)
+        if not outside:
+            return []
+        plate = next((w for w in words
+                      if w[2] < outside[2]
+                      and (w[0].lower() == "plate"
+                           or w[0].lower().startswith("plate "))), None)
+        search = next((w for w in words if w[0].lower() == "search"), None)
+        hi = outside[2] - 6
+        lo = (plate[2] + 13) if plate else \
+            ((search[2] + 16) if search else hi - 120)
+        cand = [w for w in words if lo <= w[2] <= hi and w[1] > 20]
+        groups = []
+        for w in sorted(cand, key=lambda w: w[2]):
+            if not groups or w[2] - groups[-1][-1][2] > 10:
+                groups.append([w])
+            else:
+                groups[-1].append(w)
+        out = []
+        for cl in groups:
+            named = [w for w in cl
+                     if any(ch.isalpha() for ch in w[0]) and len(w[0]) >= 2]
+            if not named:
+                continue
+            text = " ".join(w[0] for w in cl)
+            out.append((text, (60, sum(w[2] for w in cl) // len(cl) + 5)))
+        return out
+
+    words = ocr()
+    if not any(w[0].lower() == "plate" or "outside" in w[0].lower()
+               for w in words):
+        band = c152._ocr_band(session, y0, y1, scale=3)
+        objw = next((w for w in band if "bject" in w[0].lower()), None)
+        cx = objw[1] + objw[3] // 2 if objw else \
+            (proc[1][2] + adv[1][0]) // 2
+        cy = objw[2] + objw[4] // 2 if objw else (y0 + y1) // 2
+        winutil.user32.SetCursorPos(cx, cy)
+        time.sleep(0.3)
+        winutil.real_click_screen(cx, cy)
+        time.sleep(1.2)
+        words = ocr()
+
+    out = clusters(words)
+    if not out:
+        outside = next((w for w in words if "outside" in w[0].lower()),
+                       None)
+        plate = next((w for w in words
+                      if outside and w[2] < outside[2]
+                      and (w[0].lower() == "plate"
+                           or w[0].lower().startswith("plate "))), None)
+        if plate:
+            px = plate[1] + plate[3] // 2
+            py = plate[2] + plate[4] // 2
+            print(f"{LOG} tree: expand Plate @({px},{py})")
+            winutil.user32.SetCursorPos(px, py)
+            time.sleep(0.3)
+            winutil.real_click_screen(px, py)
+            time.sleep(1.2)
+            out = clusters(ocr())
     return out
 
 
