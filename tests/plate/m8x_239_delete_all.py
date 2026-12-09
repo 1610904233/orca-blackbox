@@ -17,7 +17,7 @@ for _g in sorted((HERE / "tests").iterdir()):
         sys.path.insert(0, str(_g))
 
 LOG = "[m8x239]"
-MODEL = HERE / "fixtures" / "cube20.stl"
+MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
 
 
 def open_plate_menu(session):
@@ -82,51 +82,27 @@ def main() -> int:
     try:
         m7.ensure_maximized(session)
 
-        # 1) one CLI model on the plate
+        # 1) a native 2-object project fixture (no CLI+Add-Primitive mix)
+        import m8x_158 as c158
         deadline = time.monotonic() + 180
         frac = 0.0
-        blobs = 0
+        objs = []
         while time.monotonic() < deadline:
             frac = m7.model_colored_frac(session)
-            blobs = m7.blob_count(session)
-            if frac >= 0.0015 and blobs >= 1:
+            objs = c158.object_blobs(session)
+            if frac >= 0.005 and len(objs) >= 2:
                 break
             time.sleep(1.5)
-        print(f"{LOG} model1: frac={frac:.3%} blobs={blobs}")
-        results["初始模型载入"] = (
-            f"PASS (frac={frac:.3%}, blobs={blobs})"
-            if frac >= 0.0015 and blobs >= 1
-            else f"FAIL (frac={frac:.3%}, blobs={blobs})")
-        if not results["初始模型载入"].startswith("PASS"):
-            return m7.m7_verdict(results)
-
-        # 2) add a second object (bed menu Add Primitive, toolbar fallback).
-        # The shared op_add_primitive gate is +0.1pp; the second 20mm cube in
-        # this view grows only ~0.08pp (measured 0.210%->0.290%), so use the
-        # blob increment as the second signal.
-        frac1 = frac
-        blobs_before = blobs
-        added = m7.context_click_row(
-            session, "bed", "cube", via="Add Primitive",
-            success_fn=lambda: (m7.model_colored_frac(session)
-                                > frac1 + 0.0003
-                                or m7.blob_count(session) > blobs_before),
-            label="add-cube2")
-        if not added:
-            added = m7.add_primitive_via_toolbar(session, "cube")
-        time.sleep(1.5)
-        frac2 = m7.model_colored_frac(session)
-        blobs2 = m7.blob_count(session)
-        print(f"{LOG} model2: added={added} frac={frac2:.3%} blobs={blobs2}")
-        results["添加第二个对象"] = (
-            f"PASS (frac {frac1:.3%}->{frac2:.3%}, blobs={blobs2})"
-            if added and frac2 >= frac1 + 0.0005
-            else f"FAIL (added={added}, frac {frac1:.3%}->{frac2:.3%})")
-        if not results["添加第二个对象"].startswith("PASS"):
+        print(f"{LOG} fixture: frac={frac:.3%} objects={objs}")
+        results["初始工程载入（≥2 对象）"] = (
+            f"PASS (frac={frac:.3%}, objects={len(objs)})"
+            if frac >= 0.005 and len(objs) >= 2
+            else f"FAIL (frac={frac:.3%}, objects={objs})")
+        if not results["初始工程载入（≥2 对象）"].startswith("PASS"):
             return m7.m7_verdict(results)
 
         # 3) plate empty-area right click (ON the bed grid) -> Delete All
-        pre_frac = frac2
+        pre_frac = frac
         menu = open_plate_menu(session)
         results["打印板右键菜单含 Delete All"] = (
             "PASS" if menu else "FAIL")
