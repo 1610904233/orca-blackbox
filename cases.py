@@ -254,7 +254,7 @@ CASES: dict[str, dict] = {
     "m8x_239_delete_all": {
         "file": "tests/plate/m8x_239_delete_all.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #239 待录屏确认
+        "suite": "regression", "enabled": True,  # #239 已录屏确认
     },
     "probe_243_export_bundle": {
         "file": "diag/probe_243_export_bundle.py",
