@@ -130,17 +130,40 @@ def object_list_count(session):
     winutil.real_click_screen(cx, cy)
     time.sleep(1.2)
     words = c152._ocr_band(session, y1 + 2, 800)
+
+    def _rows(ws):
+        plate = next((w for w in ws if w[0].lower() == "plate"), None)
+        outside = next((w for w in ws if "outside" in w[0].lower()), None)
+        if not plate:
+            return []
+        lo = plate[2] + 13
+        hi = outside[2] - 6 if outside else lo + 160
+        return [w for w in ws
+                if lo <= w[2] <= hi and w[1] > 20
+                and w[0].lower() not in ("plate", "outside")]
+
+    cand = _rows(words)
     plate = next((w for w in words if w[0].lower() == "plate"), None)
-    outside = next((w for w in words if "outside" in w[0].lower()), None)
-    if not plate:
-        return 0
-    lo = plate[2] + 13
-    hi = outside[2] - 6 if outside else lo + 160
-    cand = [w for w in words
-            if lo <= w[2] <= hi and w[1] > 20
-            and w[0].lower() not in ("plate", "outside")]
+    if plate and not cand:
+        # Same collapsed-tree fallback as m8x_152.objects_tab_select: clicking
+        # the Plate row expands it and reveals the object rows.
+        px = plate[1] + plate[3] // 2
+        py = plate[2] + plate[4] // 2
+        print(f"{LOG} object list: expand Plate @({px},{py})")
+        winutil.user32.SetCursorPos(px, py)
+        time.sleep(0.3)
+        winutil.real_click_screen(px, py)
+        time.sleep(1.2)
+        words = c152._ocr_band(session, y1 + 2, 800)
+        cand = _rows(words)
     print(f"{LOG} object rows={[(w[0], w[2]) for w in cand]}")
-    return len(sorted({round(w[2] / 8) for w in cand}))
+    # Cluster words into rows by y proximity (a row's OCR fragments can sit
+    # 1-2 px apart; two tree rows are ~20 px apart).
+    ys = []
+    for w in sorted(cand, key=lambda w: w[2]):
+        if not ys or w[2] - ys[-1] > 10:
+            ys.append(w[2])
+    return len(ys)
 
 
 def import_stl(session, path):
