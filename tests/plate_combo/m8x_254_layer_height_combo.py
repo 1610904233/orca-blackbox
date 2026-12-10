@@ -160,7 +160,21 @@ def main() -> int:
             return m7.m7_verdict(results)
         time.sleep(5.0)   # config-change rebuild settle (m5e precedent)
 
-        sliced1 = slice_and_wait(session, model_arrived=True, timeout_s=120)
+        # the combo values equal the preset defaults -> the slice result is
+        # still valid and the button sits in its DONE rendering; the idle
+        # template click would be rejected. Click the DONE template instead
+        # (m7.click_slice_again re-slices).
+        from m2_slice_chain import wait_slicing_done
+        state = m7.wait_slice_button_ready(session, timeout_s=90)
+        print(f"{LOG} slice button state={state!r}")
+        if state == "done":
+            started = m7.click_slice_again(session)
+            time.sleep(3.0)
+            sliced1 = bool(started) and wait_slicing_done(
+                session, timeout_s=120)[0]
+        else:
+            sliced1 = slice_and_wait(session, model_arrived=True,
+                                     timeout_s=120)
         ok1, bytes1 = export_and_check(session, g1)
         txt1 = g1.read_text(errors="replace") if ok1 else ""
         zs1, total1, maxz1, echo1 = gcode_layers(txt1)
