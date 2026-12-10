@@ -4,8 +4,10 @@
 # 行文: U1 0.4 + PLA + 0.20 标准预设；加标准模型>圆柱体；默认基准切片；
 #       设 seam_position=aligned / seam_gap=15% / wipe_on_loops=1 /
 #       wipe_speed=50 / role_based_wipe_speed=1 后重新切片。
-# 预期: 组合写入正确、切片成功；接缝位于 aligned 方向、每层 1 条、间隙≈15%；
-#       外墙结束生成擦拭路径，擦拭 F≈3000，正常外墙 F 不变。
+# 预期（修订版，12-10 与 2.4.2 参照切片一致）：组合写入正确、切片成功；
+#       接缝 aligned、每层 1 条、间隙≈15%；外墙结束生成擦拭路径，擦拭速度按
+#       角色速度的 50% 计算（首层≈F3000，后续层外墙≈F9741、稀疏填充≈F9024），
+#       正常外墙 F 不变。
 #
 # 标定（12-10 gcode 实测）：本预设默认 seam_position=aligned / seam_gap=15% /
 # wipe_speed=50 / role_based=1，组合唯一变化是 wipe_on_loops 0→1。
@@ -48,6 +50,8 @@ def gcode_stats(txt):
     starts = {}          # z -> (x, y) first outer wall point
     wipes = {}           # z -> wipe count inside Outer wall
     wipe_f = Counter()
+    wipe_by_type = {}      # TYPE -> Counter of wipe F
+    first_wipe = Counter()  # z <= 0.3 (first layer) wipe F
     outer_f = set()
     in_wipe = False
     for ln in txt.splitlines():
@@ -80,12 +84,15 @@ def gcode_stats(txt):
         if cur == "Outer wall" and mx and my:
             x, y = float(mx.group(1)), float(my.group(1))
             starts.setdefault(z, (x, y))
-            if me and f_now:      # extrusion moves only (travel F differs)
-                if in_wipe:
-                    wipe_f[f_now] += 1
-                else:
-                    outer_f.add(f_now)
-    return echo, starts, wipes, wipe_f, outer_f
+        if cur and me and f_now:   # extrusion moves only (travel F differs)
+            if in_wipe:
+                wipe_f[f_now] += 1
+                wipe_by_type.setdefault(cur, Counter())[f_now] += 1
+                if z <= 0.3:
+                    first_wipe[f_now] += 1
+            elif cur == "Outer wall":
+                outer_f.add(f_now)
+    return echo, starts, wipes, wipe_f, wipe_by_type, first_wipe, outer_f
 
 
 def set_row_float(session, matcher, value):
@@ -171,7 +178,7 @@ def main() -> int:
         sliced0 = slice_and_wait(session, model_arrived=True, timeout_s=120)
         ok0, _b0 = export_and_check(session, g0)
         txt0 = g0.read_text(errors="replace") if ok0 else ""
-        echo0, st0, wp0, wf0, of0 = gcode_stats(txt0)
+        (echo0, st0, wp0, wf0, wbt0, fw0, of0) = gcode_stats(txt0)
         print(f"{LOG} baseline echo={echo0}")
         print(f"{LOG} baseline outer wipes={sum(wp0.values())}/{len(wp0)} "
               f"layers, wipe_F={sorted(wf0)[:5]}, outer_F={sorted(of0)[:6]}")
@@ -236,7 +243,7 @@ def main() -> int:
                                      timeout_s=120)
         ok1, _b1 = export_and_check(session, g1)
         txt1 = g1.read_text(errors="replace") if ok1 else ""
-        echo1, st1, wp1, wf1, of1 = gcode_stats(txt1)
+        (echo1, st1, wp1, wf1, wbt1, fw1, of1) = gcode_stats(txt1)
         print(f"{LOG} combo echo={echo1}")
         print(f"{LOG} combo outer wipes={sum(wp1.values())}/{len(wp1)} "
               f"layers, wipe_F={sorted(wf1)[:5]}, outer_F={sorted(of1)[:6]}")
@@ -275,12 +282,27 @@ def main() -> int:
             f"layers={len(per_layer)})"
             if per_layer and min(per_layer) >= 1 and max(per_layer) <= 2
             else f"FAIL (counts={per_layer[:8]})")
-        mode = wf1.most_common(1)[0] if wf1 else (None, 0)
-        total_wf = sum(wf1.values()) or 1
-        results["擦拭 F≈3000"] = (
-            f"PASS (mode={mode[0]} x{mode[1]}/{total_wf})"
-            if mode[0] == 3000 and mode[1] >= 0.8 * total_wf
-            else f"FAIL (F={wf1.most_common(4)})")
+        def _mode(c):
+            if not c:
+                return None, 0, 0
+            m, n = c.most_common(1)[0]
+            return m, n, sum(c.values())
+
+        om, on, ot = _mode(wbt1.get("Outer wall", Counter()))
+        sm, sn, stt = _mode(wbt1.get("Sparse infill", Counter()))
+        fm, fn, ft = _mode(fw1)
+        results["外墙擦拭 F≈9741.893"] = (
+            f"PASS (mode={om} x{on}/{ot})"
+            if om is not None and abs(om - 9741.893) <= 1
+            and on >= 0.8 * ot else f"FAIL ({wbt1.get('Outer wall')})")
+        results["稀疏填充擦拭 F≈9023.957"] = (
+            f"PASS (mode={sm} x{sn}/{stt})"
+            if sm is not None and abs(sm - 9023.957) <= 1
+            and sn >= 0.8 * stt else f"FAIL ({wbt1.get('Sparse infill')})")
+        results["首层擦拭 F≈3000"] = (
+            f"PASS (mode={fm} x{fn}/{ft})"
+            if fm is not None and abs(fm - 3000) <= 1 and fn >= 0.8 * ft
+            else f"FAIL ({fw1.most_common(4)})")
         a, b = sorted(of0), sorted(of1)
         f_ok = (len(a) == len(b)
                 and all(abs(x - y) <= 2.0 for x, y in zip(a, b)))
