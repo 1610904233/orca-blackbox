@@ -193,9 +193,12 @@ def main() -> int:
         print(f"{LOG} slice button state={state!r}")
         if state == "done":
             started = m7.click_slice_again(session)
-            time.sleep(3.0)
+            # the re-slice needs a beat: exporting at +3s landed in the
+            # busy window (measured 11:35: no save dialog)
+            time.sleep(8.0)
             sliced1 = bool(started) and wait_slicing_done(
                 session, timeout_s=120)[0]
+            time.sleep(1.5)
         else:
             sliced1 = slice_and_wait(session, model_arrived=True,
                                      timeout_s=120)
