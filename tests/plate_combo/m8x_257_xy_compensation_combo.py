@@ -291,7 +291,7 @@ def main() -> int:
         results["G-code 回读 4 项精度参数"] = (
             f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
 
-        d_out, d_hole = loop_deltas(loops0_mid, loops1_mid)
+        d_out, _d_out_h, d_hole = loop_deltas(loops0_mid, loops1_mid)
         out_ok = (d_out is not None
                   and all(abs(d - 0.20) <= 0.06 for d in d_out))
         results["中层外轮廓外扩≈0.2mm（0.1/边）"] = (
@@ -302,7 +302,7 @@ def main() -> int:
         results["中层孔洞收缩≈0.2mm（0.1/边）"] = (
             f"PASS ({len(d_hole)} holes, deltas={d_hole[:4]})"
             if hole_ok else f"FAIL (deltas={d_hole})")
-        d_first, _ = loop_deltas(loops0_first, loops1_first)
+        d_first, _d_first_h, _dh = loop_deltas(loops0_first, loops1_first)
         first_ok = (d_first is not None
                     and all(abs(d - (-0.10)) <= 0.08 for d in d_first))
         results["首层外轮廓内缩≈0.1mm（0.15象脚-0.1轮廓/边）"] = (
