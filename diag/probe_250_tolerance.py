@@ -55,8 +55,9 @@ def wall_loops(txt, z_want, tol=0.05):
             continue
         if z is None or abs(z - z_want) > tol:
             continue
-        m = re.search(r"X(-?[0-9.]+) Y(-?[0-9.]+)", s)
-        me = re.search(r"E(-?[0-9.]+)", s)
+        m = re.search(r"X(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)) "
+                      r"Y(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", s)
+        me = re.search(r"E(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))", s)
         if not m or not me:
             close()
             continue
