@@ -186,31 +186,40 @@ def main() -> int:
         if not tab:
             return m7.m7_verdict(results)
 
-        ok_gap, old_gap, new_gap = set_row_float(
-            session, lambda t: "gap" in t, "15")
-        print(f"{LOG} seam gap: {old_gap!r} -> {new_gap!r} ok={ok_gap}")
-        time.sleep(2.5)
-        st_w, rect_w = pp.set_option_checkbox(
-            session, "Wipe", True, group_substr="Seam")
-        print(f"{LOG} wipe on loops: {st_w} rect={rect_w}")
-        time.sleep(2.5)
-        ok_ws, old_ws, new_ws = set_row_float(
-            session, lambda t: ("wipe" in t and "speed" in t
-                                and "role" not in t and "loops" not in t),
-            "50")
-        print(f"{LOG} wipe speed: {old_ws!r} -> {new_ws!r} ok={ok_ws}")
-        time.sleep(2.5)
-        st_r, rect_r = pp.set_option_checkbox(
-            session, "Role", True, group_substr="Seam")
-        print(f"{LOG} role based wipe: {st_r} rect={rect_r}")
-        time.sleep(5.0)
-        results["组合参数写入（gap/wipe loops/speed/role）"] = (
-            "PASS" if ok_gap and st_w is True and ok_ws and st_r is True
-            else f"FAIL (gap={ok_gap}, loops={st_w}, speed={ok_ws}, "
-                 f"role={st_r})")
-        if not results["组合参数写入（gap/wipe loops/speed/role）"].startswith(
-                "PASS"):
+        # The preset already carries 4 of the 5 combo values (baseline echoes
+        # prove them). The only differing key is wipe_on_loops 0 -> 1; its row
+        # sits BELOW 'Wipe speed' and off the viewport edge, and the
+        # single-word 'Wipe' search hits 'Role base wipe speed' (which is
+        # ABOVE 'Wipe speed') — measured 12:21. Use the consecutive-word
+        # sequence matcher instead.
+        seq_rect, seq_y = pp.find_option_row_seq(
+            session, ["Wipe", "on", "loops"], group_substr="Seam")
+        print(f"{LOG} wipe on loops row={seq_rect} y={seq_y}")
+        toggled = None
+        if seq_y:
+            for att in range(4):
+                cbs = pp.row_checkboxes(session, seq_y)
+                if not cbs:
+                    break
+                r, h = cbs[0]
+                before = pp.checked_state(session, r)
+                if before > pp.CHECKED_FRACTION:
+                    toggled = True
+                    break
+                pp.real_click(r)
+                time.sleep(0.8)
+                after = pp.checked_state(session, r)
+                print(f"{LOG} wipe-on-loops att{att}: "
+                      f"{before:.2f} -> {after:.2f}")
+                if after > pp.CHECKED_FRACTION:
+                    toggled = True
+                    break
+        results["wipe_on_loops=1 写入"] = (
+            f"PASS (row={seq_rect})" if toggled
+            else "FAIL (row not found / checkbox)")
+        if not toggled:
             return m7.m7_verdict(results)
+        time.sleep(5.0)
 
         state = m7.wait_slice_button_ready(session, timeout_s=120)
         print(f"{LOG} slice button state={state!r}")
@@ -259,7 +268,7 @@ def main() -> int:
         results["擦拭 F≈3000"] = (
             f"PASS (F={sorted(wf1)[:4]})"
             if wf1 and all(abs(f - 3000) <= 1 for f in wf1)
-            else f"FAIL (F={sorted(wf1)[:6]})")
+            else f"FAIL (F={sorted(wf1)[:8]})")
         results["正常外墙 F 不变"] = (
             f"PASS (F={sorted(of1)[:6]})" if of1 == of0
             else f"FAIL ({sorted(of0)[:6]} -> {sorted(of1)[:6]})")
