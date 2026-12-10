@@ -154,7 +154,7 @@ def main() -> int:
             return m7.m7_verdict(results)
 
         wanted = (("Default", "0.42", "line_width"),
-                  ("Initial", "0.5", "initial_layer_line_width"),
+                  ("First", "0.5", "initial_layer_line_width"),
                   ("Outer", "0.42", "outer_wall_line_width"),
                   ("Inner", "0.45", "inner_wall_line_width"),
                   ("Top", "0.4", "top_surface_line_width"),
@@ -162,11 +162,20 @@ def main() -> int:
                   ("Support", "0.42", "support_line_width"))
         set_ok = {}
         for label, value, key in wanted:
+            # scroll_group_into_view only scrolls DOWN: every lookup must
+            # start from the page top or it cannot find the Line group
+            # (measured 11:13: the Initial miss left the viewport at the
+            # bottom and every later group scroll failed / wheel stuck).
+            vp = pp.options_viewport(session)
+            if vp:
+                pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES,
+                                  delta=120)
+                time.sleep(0.6)
             ok, old, new = pp.set_option_float(session, label, value,
                                                group_substr="Line")
-            if not ok and label == "Initial":
+            if not ok and label == "First":
                 ok, old, new = pp.set_option_float(
-                    session, "First", value, group_substr="Line")
+                    session, "Initial", value, group_substr="Line")
             set_ok[key] = bool(ok)
             print(f"{LOG} {label:8} ({key}): {old!r} -> {new!r} ok={ok}")
             time.sleep(2.5)
