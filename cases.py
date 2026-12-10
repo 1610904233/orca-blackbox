@@ -316,6 +316,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #251 已录屏确认
     },
+    "m8x_252_export_one_stl": {
+        "file": "tests/plate/m8x_252_export_one_stl.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #252 待录屏确认
+    },
     "probe_250_clone": {
         "file": "diag/probe_250_clone.py",
         "milestone": "m8", "tier": "TBD",
