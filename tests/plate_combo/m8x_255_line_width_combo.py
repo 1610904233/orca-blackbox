@@ -85,6 +85,42 @@ def gcode_stats(txt):
     return echo, emm, (xmin, xmax, ymin, ymax)
 
 
+def set_first_layer_line_width(session, value):
+    """Set the Line-width group's 'First layer' row — NOT the Layer-height
+    group's 'First layer height' row (substring 'First' matched the height
+    row first and set it to 0.5, tripping 'Layer height cannot exceed nozzle
+    diameter'; measured 11:40). Match the row cluster by text: contains
+    first+layer, excludes height."""
+    import m8x_152 as c152  # noqa: F401
+    from harness import mix_dialog_util as mdu
+    from harness import process_panel as pp
+    vp = pp.options_viewport(session)
+    if vp:
+        pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
+        time.sleep(0.8)
+    pp.scroll_group_into_view(session, "Line", timeout_s=120)
+    words = pp.ocr_band(session)
+    rows = {}
+    for w, x, y, ww, hh in words:
+        rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
+    print(f"{LOG} line-width rows: "
+          f"{[' '.join(t[0] for t in sorted(v, key=lambda q: q[1])) for k, v in sorted(rows.items())][:10]}")
+    for key in sorted(rows):
+        toks = sorted(rows[key], key=lambda t: t[1])
+        txt = " ".join(t[0] for t in toks).lower()
+        if "first" in txt and "layer" in txt and "height" not in txt:
+            y_row = toks[0][2] + toks[0][4] // 2
+            hit = pp.option_edit_at(session, y_row)
+            if not hit:
+                return False, None, None
+            r, h = hit
+            old = mdu.edit_value(h)
+            new = pp.real_edit_set(session, r, h, value)
+            pp.neutralize_focus(session)
+            return bool(new and new.startswith(value)), old, new
+    return False, None, None
+
+
 def add_cube(session):
     import m7_common as m7
     import m8x_240_arrange_plate as c240
@@ -162,20 +198,20 @@ def main() -> int:
                   ("Support", "0.42", "support_line_width"))
         set_ok = {}
         for label, value, key in wanted:
-            # scroll_group_into_view only scrolls DOWN: every lookup must
-            # start from the page top or it cannot find the Line group
-            # (measured 11:13: the Initial miss left the viewport at the
-            # bottom and every later group scroll failed / wheel stuck).
-            vp = pp.options_viewport(session)
-            if vp:
-                pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES,
-                                  delta=120)
-                time.sleep(0.6)
-            ok, old, new = pp.set_option_float(session, label, value,
-                                               group_substr="Line")
-            if not ok and label == "First":
-                ok, old, new = pp.set_option_float(
-                    session, "Initial", value, group_substr="Line")
+            if key == "initial_layer_line_width":
+                ok, old, new = set_first_layer_line_width(session, value)
+            else:
+                # scroll_group_into_view only scrolls DOWN: every lookup must
+                # start from the page top or it cannot find the Line group
+                # (measured 11:13: a miss left the viewport at the bottom and
+                # every later group scroll failed / wheel stuck).
+                vp = pp.options_viewport(session)
+                if vp:
+                    pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES,
+                                      delta=120)
+                    time.sleep(0.6)
+                ok, old, new = pp.set_option_float(session, label, value,
+                                                   group_substr="Line")
             set_ok[key] = bool(ok)
             print(f"{LOG} {label:8} ({key}): {old!r} -> {new!r} ok={ok}")
             time.sleep(2.5)
