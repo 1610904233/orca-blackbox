@@ -16,53 +16,57 @@ LOG = "[p250tol]"
 
 
 def wall_loops(txt, z_want, tol=0.05):
-    """[(width, height, cx, cy, npoints)] of closed wall loops at layer z."""
-    import math
-    pts = []
+    """[(width, height, cx, cy, npoints)] of wall perimeter loops at layer z.
+    A loop = chain of consecutive positive-E G1 moves inside a wall TYPE at
+    the same layer; a travel (no E) or retraction (E<0) ends the chain."""
+    import re
+    loops = []
+    chain = []
     cur = None
     z = None
+
+    def close():
+        nonlocal chain
+        if len(chain) >= 8:
+            xs = [p[0] for p in chain]
+            ys = [p[1] for p in chain]
+            loops.append((round(max(xs) - min(xs), 3),
+                          round(max(ys) - min(ys), 3),
+                          round((max(xs) + min(xs)) / 2, 3),
+                          round((max(ys) + min(ys)) / 2, 3), len(chain)))
+        chain = []
+
     for ln in txt.splitlines():
         s = ln.strip()
         if s.startswith(";TYPE:"):
+            close()
             cur = s[6:].strip()
             continue
         if s.startswith(";Z:"):
+            close()
             try:
                 z = float(s[3:])
             except ValueError:
-                pass
+                z = None
+            continue
+        if not s.startswith("G1 "):
             continue
         if cur not in ("Outer wall", "Inner wall"):
             continue
         if z is None or abs(z - z_want) > tol:
             continue
-        m = None
-        import re
-        m = re.search(r"G1 X(-?[0-9.]+) Y(-?[0-9.]+)", s)
-        if m and "E" in s:
-            pts.append((float(m.group(1)), float(m.group(2))))
-    # cluster points into loops by chain proximity
-    loops = []
-    for p in pts:
-        placed = False
-        for lp in loops:
-            if abs(lp[-1][0] - p[0]) < 0.3 and abs(lp[-1][1] - p[1]) < 0.3:
-                lp.append(p)
-                placed = True
-                break
-        if not placed:
-            loops.append([p])
-    out = []
-    for lp in loops:
-        if len(lp) < 4:
+        m = re.search(r"X(-?[0-9.]+) Y(-?[0-9.]+)", s)
+        me = re.search(r"E(-?[0-9.]+)", s)
+        if not m or not me:
+            close()
             continue
-        xs = [p[0] for p in lp]
-        ys = [p[1] for p in lp]
-        out.append((round(max(xs) - min(xs), 3), round(max(ys) - min(ys), 3),
-                    round((max(xs) + min(xs)) / 2, 3),
-                    round((max(ys) + min(ys)) / 2, 3), len(lp)))
-    out.sort(key=lambda t: -t[0] * t[1])
-    return out
+        if float(me.group(1)) <= 0:
+            close()
+            continue
+        chain.append((float(m.group(1)), float(m.group(2))))
+    close()
+    loops.sort(key=lambda t: -t[0] * t[1])
+    return loops
 
 
 def main() -> int:
