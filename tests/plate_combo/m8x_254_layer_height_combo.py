@@ -41,6 +41,21 @@ def gcode_layers(txt):
         float(maxz.group(1)) if maxz else None, echo
 
 
+def back_to_global(session):
+    """The Objects sub-tab (left on by object_rows) has no Quality strip;
+    click the 'Global' pill to return to the process settings pages."""
+    from harness import export_util, winutil
+    for t, r, h in export_util._children_texts(session.hwnd):
+        if t.strip() == "Global":
+            x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+            winutil.real_click_screen(x, y)
+            time.sleep(1.5)
+            print(f"{LOG} back to Process->Global @({x},{y})")
+            return True
+    print(f"{LOG} Global pill not found")
+    return False
+
+
 def add_sphere(session):
     import m7_common as m7
     import m8x_240_arrange_plate as c240
@@ -109,7 +124,9 @@ def main() -> int:
         print(f"{LOG} switch prepare={c238.switch_to_prepare(session)}")
         time.sleep(2.0)
 
-        # apply the combo: Layer height 0.2 / First layer height 0.25
+        # object_rows left the panel on Process->Objects; the Quality page
+        # lives under Process->Global
+        back_to_global(session)
         pp.ensure_advanced(session, want=True)
         tab = pp.click_tab(session, "Quality", "height")
         eds = pp.float_edits_in_view(session) if tab else []
