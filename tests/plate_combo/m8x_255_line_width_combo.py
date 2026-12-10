@@ -186,7 +186,19 @@ def main() -> int:
             return m7.m7_verdict(results)
         time.sleep(5.0)
 
-        sliced1 = slice_and_wait(session, model_arrived=True, timeout_s=120)
+        # after the edits the button can sit in DONE (auto re-slice result)
+        # or IDLE; handle both (m7.click_slice_again re-slices from DONE)
+        from m2_slice_chain import wait_slicing_done
+        state = m7.wait_slice_button_ready(session, timeout_s=120)
+        print(f"{LOG} slice button state={state!r}")
+        if state == "done":
+            started = m7.click_slice_again(session)
+            time.sleep(3.0)
+            sliced1 = bool(started) and wait_slicing_done(
+                session, timeout_s=120)[0]
+        else:
+            sliced1 = slice_and_wait(session, model_arrived=True,
+                                     timeout_s=120)
         ok1, _b1 = export_and_check(session, g1)
         txt1 = g1.read_text(errors="replace") if ok1 else ""
         echo1, emm1, ext1 = gcode_stats(txt1)
