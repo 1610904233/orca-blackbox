@@ -24,7 +24,7 @@ def wall_loops(txt, z_want, tol=0.05):
     for ln in txt.splitlines():
         s = ln.strip()
         if s.startswith(";TYPE:"):
-            cur = s[7:].strip()
+            cur = s[6:].strip()
             continue
         if s.startswith(";Z:"):
             try:
