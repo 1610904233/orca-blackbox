@@ -42,18 +42,27 @@ def gcode_layers(txt):
 
 
 def back_to_global(session):
-    """The Objects sub-tab (left on by object_rows) has no Quality strip;
-    click the 'Global' pill to return to the process settings pages."""
+    """The Objects sub-tab has no Quality strip; click the 'Global' pill.
+    Both pills are self-drawn (no child text) -> locate by OCR."""
+    import m8x_152 as c152
+    import m7_common as m7
     from harness import export_util, winutil
-    for t, r, h in export_util._children_texts(session.hwnd):
-        if t.strip() == "Global":
-            x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-            winutil.real_click_screen(x, y)
-            time.sleep(1.5)
-            print(f"{LOG} back to Process->Global @({x},{y})")
-            return True
-    print(f"{LOG} Global pill not found")
-    return False
+    rows = export_util._children_texts(session.hwnd)
+    proc = next(((t, r) for t, r, h in rows if t.strip() == "Process"), None)
+    if not proc:
+        print(f"{LOG} Process label missing")
+        return False
+    y0, y1 = proc[1][1] - 8, proc[1][3] + 8
+    band = c152._ocr_band(session, y0, y1, scale=3)
+    w = next((w for w in band if w[0].lower() == "global"), None)
+    if not w:
+        print(f"{LOG} Global not in tab OCR {[(x[0], x[1]) for x in band]}")
+        return False
+    x, y = w[1] + w[3] // 2, w[2] + w[4] // 2
+    winutil.real_click_screen(x, y)
+    time.sleep(1.5)
+    print(f"{LOG} back to Process->Global @({x},{y})")
+    return True
 
 
 def add_sphere(session):
@@ -99,11 +108,13 @@ def main() -> int:
             "PASS" if frac0 < m7.EMPTY_BED_FLOOR else f"FAIL ({frac0:.3%})")
 
         ok_model = add_sphere(session)
-        rows = c241.object_rows(session)
+        info0 = m7.object_info_text(session)
+        print(f"{LOG} sphere info={info0[:90]!r}")
         results["添加标准模型 球"] = (
-            f"PASS (rows={rows})" if ok_model and rows >= 1
-            else f"FAIL (ok={ok_model}, rows={rows})")
-        if not (ok_model and rows >= 1):
+            f"PASS (info={info0[:40]!r})"
+            if ok_model and "sphere" in info0.lower()
+            else f"FAIL (ok={ok_model}, info={info0[:60]!r})")
+        if not (ok_model and "sphere" in info0.lower()):
             return m7.m7_verdict(results)
 
         # baseline slice with the default preset
