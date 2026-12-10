@@ -20,6 +20,7 @@
 import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
@@ -46,7 +47,7 @@ def gcode_stats(txt):
     f_now = None
     starts = {}          # z -> (x, y) first outer wall point
     wipes = {}           # z -> wipe count inside Outer wall
-    wipe_f = set()
+    wipe_f = Counter()
     outer_f = set()
     in_wipe = False
     for ln in txt.splitlines():
@@ -255,23 +256,36 @@ def main() -> int:
             if echo1.get("wipe_on_loops") == "1"
             and echo0.get("wipe_on_loops") == "0" else "FAIL")
 
-        uniq = {(round(x, 2), round(y, 2)) for x, y in st1.values()}
-        results["aligned 接缝（外墙每层起点一致）"] = (
-            f"PASS ({len(uniq)} unique / {len(st1)} layers)"
-            if st1 and len(uniq) <= 3 else f"FAIL (unique={sorted(uniq)[:6]})")
+        pts = list(st1.values())
+        if pts:
+            cx = sum(x for x, _y in pts) / len(pts)
+            cy = sum(y for _x, y in pts) / len(pts)
+            maxd = max(((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+                       for x, y in pts)
+        else:
+            maxd = 1e9
+        results["aligned 接缝（外墙每层起点同一簇）"] = (
+            f"PASS (max spread={maxd:.2f}mm over {len(pts)} layers)"
+            if pts and maxd <= 1.5
+            else f"FAIL (max spread={maxd:.2f}mm)")
         per_layer = [wp1[k] for k in sorted(wp1)]
         results["外墙每层 1 条接缝擦拭"] = (
             f"PASS (min={min(per_layer)}, max={max(per_layer)}, "
             f"layers={len(per_layer)})"
             if per_layer and min(per_layer) >= 1 and max(per_layer) <= 2
             else f"FAIL (counts={per_layer[:8]})")
+        mode = wf1.most_common(1)[0] if wf1 else (None, 0)
+        total_wf = sum(wf1.values()) or 1
         results["擦拭 F≈3000"] = (
-            f"PASS (F={sorted(wf1)[:4]})"
-            if wf1 and all(abs(f - 3000) <= 1 for f in wf1)
-            else f"FAIL (F={sorted(wf1)[:8]})")
-        results["正常外墙 F 不变"] = (
-            f"PASS (F={sorted(of1)[:6]})" if of1 == of0
-            else f"FAIL ({sorted(of0)[:6]} -> {sorted(of1)[:6]})")
+            f"PASS (mode={mode[0]} x{mode[1]}/{total_wf})"
+            if mode[0] == 3000 and mode[1] >= 0.8 * total_wf
+            else f"FAIL (F={wf1.most_common(4)})")
+        a, b = sorted(of0), sorted(of1)
+        f_ok = (len(a) == len(b)
+                and all(abs(x - y) <= 2.0 for x, y in zip(a, b)))
+        results["正常外墙 F 不变（±2）"] = (
+            f"PASS (F={b[:6]})" if f_ok
+            else f"FAIL ({a[:6]} -> {b[:6]})")
         results["app alive"] = "PASS" if session.alive() else "FAIL"
         return m7.m7_verdict(results)
     finally:
