@@ -291,23 +291,26 @@ def main() -> int:
         results["G-code 回读 4 项精度参数"] = (
             f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
 
-        d_out, _d_out_h, d_hole = loop_deltas(loops0_mid, loops1_mid)
-        out_ok = (d_out is not None
-                  and all(abs(d - 0.20) <= 0.06 for d in d_out))
+        d_out_w, d_out_h, d_hole = loop_deltas(loops0_mid, loops1_mid)
+        out_ok = (d_out_w is not None and d_out_h is not None
+                  and abs(d_out_w - 0.20) <= 0.06
+                  and abs(d_out_h - 0.20) <= 0.06)
         results["中层外轮廓外扩≈0.2mm（0.1/边）"] = (
-            f"PASS (delta={d_out})" if out_ok else f"FAIL (delta={d_out})")
+            f"PASS (delta=({d_out_w},{d_out_h}))" if out_ok
+            else f"FAIL (delta=({d_out_w},{d_out_h}))")
         hole_ok = (len(d_hole) >= 4
                    and all(abs(dw + 0.20) <= 0.08
                            and abs(dh + 0.20) <= 0.08 for dw, dh in d_hole))
         results["中层孔洞收缩≈0.2mm（0.1/边）"] = (
             f"PASS ({len(d_hole)} holes, deltas={d_hole[:4]})"
             if hole_ok else f"FAIL (deltas={d_hole})")
-        d_first, _d_first_h, _dh = loop_deltas(loops0_first, loops1_first)
-        first_ok = (d_first is not None
-                    and all(abs(d - (-0.10)) <= 0.08 for d in d_first))
+        d_first_w, d_first_h, _dh = loop_deltas(loops0_first, loops1_first)
+        first_ok = (d_first_w is not None and d_first_h is not None
+                    and abs(d_first_w + 0.10) <= 0.08
+                    and abs(d_first_h + 0.10) <= 0.08)
         results["首层外轮廓内缩≈0.1mm（0.15象脚-0.1轮廓/边）"] = (
-            f"PASS (delta={d_first})" if first_ok
-            else f"FAIL (delta={d_first})")
+            f"PASS (delta=({d_first_w},{d_first_h}))" if first_ok
+            else f"FAIL (delta=({d_first_w},{d_first_h}))")
         results["app alive"] = "PASS" if session.alive() else "FAIL"
         return m7.m7_verdict(results)
     finally:
