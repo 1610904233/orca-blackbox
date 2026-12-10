@@ -319,7 +319,7 @@ CASES: dict[str, dict] = {
     "m8x_252_export_one_stl": {
         "file": "tests/plate/m8x_252_export_one_stl.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #252 待录屏确认
+        "suite": "regression", "enabled": True,  # #252 已录屏确认
     },
     "probe_250_clone": {
         "file": "diag/probe_250_clone.py",
