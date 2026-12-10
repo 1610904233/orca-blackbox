@@ -74,16 +74,17 @@ def gcode_stats(txt):
         mf = re.search(r"\bF([0-9.]+)", s)
         if mf:
             f_now = float(mf.group(1))
+        me = re.search(r"\bE(-?[0-9.]+)", s)
         mx = re.search(r"\bX(-?[0-9.]+)", s)
         my = re.search(r"\bY(-?[0-9.]+)", s)
         if cur == "Outer wall" and mx and my:
             x, y = float(mx.group(1)), float(my.group(1))
             starts.setdefault(z, (x, y))
-            if in_wipe:
-                if f_now:
-                    wipe_f.add(f_now)
-            elif f_now:
-                outer_f.add(f_now)
+            if me and f_now:      # extrusion moves only (travel F differs)
+                if in_wipe:
+                    wipe_f[f_now] += 1
+                else:
+                    outer_f.add(f_now)
     return echo, starts, wipes, wipe_f, outer_f
 
 
