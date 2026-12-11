@@ -378,6 +378,13 @@ def set_row_float(session, matcher, value, stop_matcher=None):
             continue
         hit = pp.option_edit_at(session, y_row)
         if not hit:
+            # wrapped label: the first OCR line sits above the Edit center
+            for dy in (10, -10):
+                hit = pp.option_edit_at(session, y_row + dy)
+                if hit:
+                    print(f"{LOG} edit via y+{dy}")
+                    break
+        if not hit:
             continue
         r, h = hit
         old = mdu.edit_value(h)
@@ -464,11 +471,11 @@ def main() -> int:
             ("wall_distribution_count",
              lambda t: "wall distribution count" in t, "3"),
             ("wall_transition_angle",
-             lambda t: "transition" in t and "angle" in t, "10"),
+             lambda t: "transitioning threshold" in t, "10"),
             ("wall_transition_length",
-             lambda t: "transition" in t and "length" in t, "100"),
+             lambda t: "transition length" in t, "100"),
             ("wall_transition_filter_deviation",
-             lambda t: "transition" in t and "filter" in t, "25"),
+             lambda t: "transitioning filter" in t, "25"),
         ]
         vals = {}
         ok_all = True
