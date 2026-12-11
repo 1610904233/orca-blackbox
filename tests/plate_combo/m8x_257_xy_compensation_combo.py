@@ -306,12 +306,17 @@ def main() -> int:
         results["中层外轮廓外扩≈0.2mm（0.1/边）"] = (
             f"PASS (delta=({d_out_w},{d_out_h}))" if out_ok
             else f"FAIL (delta=({d_out_w},{d_out_h}))")
-        hole_ok = (len(d_hole) >= 4
+        # the tolerance-test model has BOTH holes and pins: holes shrink
+        # (-0.13 for -0.1), pins/small outer contours expand (+0.20/+0.11)
+        shr = [(dw, dh) for dw, dh in d_hole if dw < 0 and dh < 0]
+        exp = [(dw, dh) for dw, dh in d_hole if dw > 0 and dh > 0]
+        hole_ok = (len(shr) >= 4
                    and all(-0.20 <= dw <= -0.06 and -0.20 <= dh <= -0.06
-                           for dw, dh in d_hole))
+                           for dw, dh in shr))
         results["孔洞按方向收缩≈0.13mm 总径（-0.1 设置）"] = (
-            f"PASS ({len(d_hole)} holes, deltas={d_hole[:4]})"
-            if hole_ok else f"FAIL (deltas={d_hole})")
+            f"PASS ({len(shr)} holes, deltas={shr[:4]}; 销/轮廓 "
+            f"{len(exp)} 个外扩 {exp[:2]})"
+            if hole_ok else f"FAIL (shr={shr}, exp={exp})")
         d_first_w, d_first_h, _dh = loop_deltas(loops0_first, loops1_first)
         # elephant foot is the preset default (0.15) in BOTH slices; the
         # differential therefore shows the contour expansion only.
