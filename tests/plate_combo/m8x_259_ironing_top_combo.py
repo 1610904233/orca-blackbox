@@ -269,27 +269,30 @@ def set_combo_at_row(session, y_row, target, rect=None, log=LOG):
         time.sleep(0.6)
     print(f"{log} popup rows: "
           f"{' | '.join(t for t, *_ in words)[:160]!r}")
-    rows = {}
-    for t_w, x, y, w_w, w_h in words:
-        # group by BASELINE (y+h), not word top: 'All' and 'top' differ in
-        # glyph height and their tops fall in different 14px buckets
-        # (measured 12-13, target 'All top surfaces' split across rows).
-        rows.setdefault(round((y + w_h) / 14), []).append(
-            (t_w, x, y, w_w, w_h))
-    for key in sorted(rows):
-        toks = sorted(rows[key], key=lambda t: t[1])
-        txt = " ".join(t[0] for t in toks).lower()
-        print(f"{log} popup row[{key}]={txt!r}")
-        if target.lower() in txt:
-            x0 = toks[0][1]
-            x1 = toks[-1][1] + toks[-1][3]
-            y0 = min(t[2] for t in toks)
-            y1 = max(t[2] + t[4] for t in toks)
-            winutil.msg_click_screen(pr[0] + (x0 + x1) // 2,
-                                     pr[1] + (y0 + y1) // 2)
-            print(f"{log} popup click {txt!r}")
-            time.sleep(1.5)
-            return True, True
+    # psm3 line segmentation on this small menu is unreliable: it put
+    # 'all surfaces' and 'top' in different buckets while they are one
+    # visual row (measured 12-13). Match the target as a run of CONSECUTIVE
+    # OCR words in reading order and require the run to be visually flat.
+    texts = [t.lower() for t, *_ in words]
+    tw = target.lower().split()
+    n = len(tw)
+    for i in range(len(texts) - n + 1):
+        if texts[i:i + n] != tw:
+            continue
+        toks = words[i:i + n]
+        # vertical CENTERS, not tops/baselines: ascenders ('t') and
+        # descenders ('p') shift both while the center stays put.
+        cys = [t[2] + t[4] / 2.0 for t in toks]
+        if max(cys) - min(cys) > 14:
+            continue
+        x0 = min(t[1] for t in toks)
+        x1 = max(t[1] + t[3] for t in toks)
+        cy = int(sum(cys) / len(cys))
+        winutil.msg_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + cy)
+        print(f"{log} popup click {target!r} at "
+              f"({(x0 + x1) // 2},{cy})")
+        time.sleep(1.5)
+        return True, True
     print(f"{log} popup target {target!r} not found")
     return True, False
 
