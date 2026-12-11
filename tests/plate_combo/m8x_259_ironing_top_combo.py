@@ -11,11 +11,15 @@
 #   - 本预设默认 ironing_type=no ironing / flow=10% / spacing=0.15 /
 #     speed=30，组合实际改动 type 与 speed；四项仍逐项写入，G-code 头部
 #     回读为唯一判据；
-#   - 熨烫段按 ;TYPE 里含 'iron' 的段识别；该 build 若不输出熨烫 TYPE，
-#     退回末层 F≈3600 的挤出段；
-#   - 线距 = 顶面熨烫平行线簇的垂直间距中位数（0.15±0.01）；
-#   - E/mm 与 spacing×layer_height×flow / 耗材截面积 对照（±10%）；
-#   - 非目标表面不变 = 顶层以下各层挤出段 (X,Y,E) 签名与基准逐层一致。
+#   - 2.5.0 UI：类型下拉的真实标签是 'All top surfaces'（enum=top）；
+#     type=No ironing 时 flow/spacing/speed 行根本不渲染，必须先设类型；
+#     数值行标签为 'Ironing line spacing'（OCR 常丢掉前缀 'Ironing'）；
+#   - 顶面熨烫是 45° 斜线（240 条长斜线 + 边界 0.1~0.2mm 连接段），
+#     线距必须按长线段主方向的法向间距量（实测 0.1499mm），混入连接段
+#     会得到 0.106 的假值；
+#   - E/mm=0.001222，spacing×layer_height×flow/耗材截面积=0.001247
+#     （比值 0.980）；F=3600（500/500 段）；
+#   - 非目标表面 = 顶层以下 135 层挤出段 (X,Y,E) 签名与基准逐层一致。
 #
 # 录像: artifacts/shots/m8x_259_ironing_top_combo/m8x_259_ironing_top_combo_run.mp4
 import math
