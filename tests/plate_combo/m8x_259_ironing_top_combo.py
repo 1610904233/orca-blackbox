@@ -192,8 +192,12 @@ def find_row(session, matcher, max_down=32, stop_matcher=None):
                         toks[-1][1] + toks[-1][3],
                         toks[-1][2] + toks[-1][4])
                 return rect, y_row, txt
-        if stop_matcher and any(stop_matcher(t) for t in row_texts):
-            print(f"{LOG} scan[{i}] hit stop sentinel")
+        # Stop only when the TOPMOST recognized row is already the sentinel
+        # group: a boundary viewport can clip the Ironing row while still
+        # showing 'Wall generator' below it (measured 12-11, scan[12]).
+        if stop_matcher and row_texts and stop_matcher(row_texts[0]):
+            print(f"{LOG} scan[{i}] stop sentinel at top: "
+                  f"{row_texts[0][:80]!r}")
             return None, None, ""
         join = " ".join(w for w, *_ in words)
         if join != last_join:
@@ -347,8 +351,7 @@ def main() -> int:
         # must stay idle until the long settle + tab round-trip (PITFALLS
         # 17.9 / m5h).
         rect_t, y_t, txt_t = find_row(
-            session, lambda t: "ironing type" in _norm(t),
-            stop_matcher=_after_ironing)
+            session, lambda t: "ironing type" in _norm(t))
         print(f"{LOG} ironing type row: {txt_t!r} rect={rect_t} y={y_t}")
         _opened, ui_click = (set_combo_at_row(session, y_t, "Top surfaces")
                              if y_t else (False, False))
