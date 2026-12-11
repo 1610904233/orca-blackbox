@@ -33,6 +33,11 @@ for _g in sorted((HERE / "tests").iterdir()):
         sys.path.insert(0, str(_g))
 
 LOG = "[m8x260]"
+# Hard guard: the failed-path scans (6 specs x 2 attempts x 32 notches) drove
+# the guest into VMEM exhaustion twice (tesseract crash -> DWM -> logoff).
+# A successful run needs ~150 OCR passes; cap at 170 and fail fast.
+OCR_BUDGET = 170
+_ocr_used = [0]
 KEYS = ("wall_generator", "min_bead_width", "min_feature_size",
         "wall_distribution_count", "wall_transition_angle",
         "wall_transition_length", "wall_transition_filter_deviation")
@@ -161,7 +166,7 @@ def add_text(session):
     return ok
 
 
-def find_row(session, matcher, max_down=32, stop_matcher=None):
+def find_row(session, matcher, max_down=26, stop_matcher=None):
     """OCR row hunt from the top of the options viewport (see #259)."""
     from harness import process_panel as pp
     pp.neutralize_focus(session)
@@ -172,6 +177,11 @@ def find_row(session, matcher, max_down=32, stop_matcher=None):
     time.sleep(0.8)
     last_join = ""
     for i in range(max_down):
+        _ocr_used[0] += 1
+        if _ocr_used[0] > OCR_BUDGET:
+            print(f"{LOG} OCR budget exceeded ({_ocr_used[0]}/{OCR_BUDGET})"
+                  f" — aborting scan")
+            return None, None, ""
         words = pp.ocr_band(session)
         rows = {}
         for w, x, y, ww, hh in words:
@@ -268,7 +278,9 @@ def set_combo_at_row(session, y_row, target, rect=None, log=LOG):
         x0 = min(t[1] for t in toks)
         x1 = max(t[1] + t[3] for t in toks)
         cy = int(sum(cys) / len(cys))
-        winutil.msg_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + cy)
+        # REAL click: a message click on this 2-row menu was accepted
+        # without selecting (measured 18:0x, value stayed Classic).
+        winutil.real_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + cy)
         print(f"{log} popup click {target!r} at "
               f"({(x0 + x1) // 2},{cy})")
         time.sleep(1.5)
@@ -277,10 +289,55 @@ def set_combo_at_row(session, y_row, target, rect=None, log=LOG):
     return True, False
 
 
+def click_process_title(session):
+    """Move focus off the combo WITHOUT ESC: neutralize_focus's ESC cancels
+    an in-flight combo commit (measured 12-11: Arachne reverted to Classic).
+    A click on the Process title is enough to release the wheel/keys."""
+    from harness import process_panel as pp
+    py = pp.process_row_y(session)
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if c == "Static" and t.strip() == "Process"                 and pp.user32.IsWindowVisible(h)                 and (py is None or abs(ly - py) <= 25):
+            pp.real_click(r)
+            return True
+    return False
+
+
+def set_wall_generator(session):
+    """Select wall_generator=Arachne and verify the painted value; one
+    retry. Each commit gets a long settle + tab round-trip before the next
+    wheel interaction (PITFALLS 17.9)."""
+    from harness import process_panel as pp
+    matcher = (lambda t: "wall generator" in t
+               and ("classic" in t or "arachne" in t))
+    for attempt in range(2):
+        rect, y, txt = find_row(session, matcher,
+                                stop_matcher=_after_wall_gen)
+        print(f"{LOG} wall generator row attempt{attempt}: {txt!r} "
+              f"rect={rect} y={y}")
+        if y and "arachne" in txt.lower():
+            return True, txt
+        opened, clicked = (set_combo_at_row(session, y, "Arachne",
+                                            rect=rect)
+                           if y else (False, False))
+        print(f"{LOG} wall generator -> Arachne attempt{attempt}: "
+              f"opened={opened} clicked={clicked}")
+        if not (rect and opened and clicked):
+            continue
+        time.sleep(3.0)
+        click_process_title(session)
+        time.sleep(8.0)
+        pp.click_tab(session, "Strength", "loops")
+        pp.click_tab(session, "Quality", "height")
+        time.sleep(2.0)
+    rect, y, txt = find_row(session, matcher, stop_matcher=_after_wall_gen)
+    print(f"{LOG} wall generator final: {txt!r}")
+    return bool(txt and "arachne" in txt.lower()), txt
+
+
 def set_row_float(session, matcher, value, stop_matcher=None):
     from harness import mix_dialog_util as mdu
     from harness import process_panel as pp
-    for _attempt in range(2):
+    for _attempt in range(1):
         rect, y_row, txt = find_row(session, matcher,
                                     stop_matcher=stop_matcher)
         print(f"{LOG} row match {txt!r} rect={rect} y={y_row}")
@@ -359,27 +416,14 @@ def main() -> int:
         # wall_generator first: the Arachne rows are not rendered under
         # Classic. Commit rebuilds the page -> long settle + tab round-trip
         # before any further wheel interaction (PITFALLS 17.9 / #259).
-        rect_w, y_w, txt_w = find_row(
-            session, lambda t: "wall generator" in t and "classic" in t,
-            stop_matcher=_after_wall_gen)
-        print(f"{LOG} wall generator row: {txt_w!r} rect={rect_w} y={y_w}")
-        _opened, ui_click = (set_combo_at_row(session, y_w, "Arachne",
-                                              rect=rect_w)
-                             if y_w else (False, False))
-        print(f"{LOG} wall generator -> Arachne: opened={_opened} "
-              f"clicked={ui_click} alive={session.alive()}")
-        pp.neutralize_focus(session)
+        ok_wg, wg_txt = set_wall_generator(session)
+        print(f"{LOG} wall generator committed: {ok_wg} ({wg_txt!r}) "
+              f"alive={session.alive()}")
         results["wall_generator=arachne 写入"] = (
-            f"PASS (opened={_opened}, clicked={ui_click})"
-            if rect_w and _opened and ui_click
-            else f"FAIL (row={txt_w!r}, opened={_opened}, "
-                 f"clicked={ui_click})")
-        time.sleep(12.0)
-        if not results["wall_generator=arachne 写入"].startswith("PASS"):
+            f"PASS (row={wg_txt!r})" if ok_wg
+            else f"FAIL (row={wg_txt!r})")
+        if not ok_wg:
             return m7.m7_verdict(results)
-        pp.click_tab(session, "Strength", "loops")
-        pp.click_tab(session, "Quality", "height")
-        time.sleep(2.0)
 
         specs = [
             ("min_bead_width", lambda t: "minimum wall width" in t, "85"),
@@ -401,6 +445,9 @@ def main() -> int:
             print(f"{LOG} {key}: {old!r} -> {new!r} ok={ok}")
             vals[key] = (ok, old, new)
             ok_all = ok_all and ok
+            if not ok:
+                print(f"{LOG} {key} not found — aborting remaining rows")
+                break
             time.sleep(2.0)
         time.sleep(3.0)
         results["6 项 Arachne 数值写入"] = (
