@@ -351,6 +351,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #259 已录屏确认
     },
+    "probe_260_shapes": {
+        "file": "diag/probe_260_shapes.py",
+        "milestone": "m8", "tier": "TBD",
+        "suite": None, "enabled": True,
+    },
     "probe_250_clone": {
         "file": "diag/probe_250_clone.py",
         "milestone": "m8", "tier": "TBD",
