@@ -120,7 +120,8 @@ def loop_deltas(base, comp, hole_area=200.0, match=0.6):
             return _dist(t, hb) + area_pen
 
         hc = min(comp, key=key)
-        if _dist(hb, hc) <= match + 0.2:
+        ratio = (hc[0] * hc[1]) / max(hb[0] * hb[1], 1e-6)
+        if _dist(hb, hc) <= match + 0.2 and 0.5 <= ratio <= 2.0:
             holes.append((round(hc[0] - hb[0], 3), round(hc[1] - hb[1], 3)))
     return (round(oc[0] - ob[0], 3), round(oc[1] - ob[1], 3), holes)
 
