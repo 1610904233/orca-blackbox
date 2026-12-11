@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE / "tests"))
 for _g in sorted((HERE / "tests").iterdir()):
     if _g.is_dir() and not _g.name.startswith("__"):
