@@ -42,6 +42,12 @@ def _norm(t):
     return t.replace("lroning", "ironing")
 
 
+def _after_ironing(t):
+    """Sentinel row: the Wall generator group starts right below Ironing
+    Type, so a scan that reaches it has passed every Ironing row."""
+    return "wall generator" in t
+
+
 def parse_gcode(txt):
     """header echoes + {z: [positive-E segments]} for M83 G-code."""
     echo = {}
@@ -151,13 +157,16 @@ def add_cube(session):
     return ok
 
 
-def find_row(session, matcher, max_down=45):
+def find_row(session, matcher, max_down=32, stop_matcher=None):
     """Reset the options viewport to the top, then step down one notch at a
     time until an OCR row satisfies `matcher` (lowercased row text).
 
     MEASURED 12-11: scroll_group_into_view('Ironing') misses the group — its
     4-notch jumps skip the group-title control, and the wheel stalls while
     focus sits on the tab strip. OCR row scanning + neutralize_focus works.
+    `stop_matcher` bounds the hunt at the group that follows Ironing (Wall
+    generator) — the old unbounded retries ran ~260 OCR passes and drove the
+    guest into VMEM exhaustion (tesseract crash -> session logoff).
     Returns (rect, row_center_y, row_text) or (None, None, '')."""
     from harness import process_panel as pp
     pp.neutralize_focus(session)
@@ -172,15 +181,20 @@ def find_row(session, matcher, max_down=45):
         rows = {}
         for w, x, y, ww, hh in words:
             rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
+        row_texts = []
         for key in sorted(rows):
             toks = sorted(rows[key], key=lambda t: t[1])
             txt = " ".join(t[0] for t in toks)
+            row_texts.append(txt.lower())
             if matcher(txt.lower()):
                 y_row = toks[0][2] + toks[0][4] // 2
                 rect = (toks[0][1], toks[0][2],
                         toks[-1][1] + toks[-1][3],
                         toks[-1][2] + toks[-1][4])
                 return rect, y_row, txt
+        if stop_matcher and any(stop_matcher(t) for t in row_texts):
+            print(f"{LOG} scan[{i}] hit stop sentinel")
+            return None, None, ""
         join = " ".join(w for w, *_ in words)
         if join != last_join:
             print(f"{LOG} scan[{i}] {join[:110]!r}")
@@ -247,11 +261,12 @@ def set_combo_at_row(session, y_row, target, log=LOG):
     return True, False
 
 
-def set_row_float(session, matcher, value):
+def set_row_float(session, matcher, value, stop_matcher=None):
     from harness import mix_dialog_util as mdu
     from harness import process_panel as pp
-    for _attempt in range(3):
-        rect, y_row, txt = find_row(session, matcher)
+    for _attempt in range(2):
+        rect, y_row, txt = find_row(session, matcher,
+                                    stop_matcher=stop_matcher)
         print(f"{LOG} row match {txt!r} rect={rect} y={y_row}")
         if not y_row:
             continue
@@ -332,7 +347,8 @@ def main() -> int:
         # must stay idle until the long settle + tab round-trip (PITFALLS
         # 17.9 / m5h).
         rect_t, y_t, txt_t = find_row(
-            session, lambda t: "ironing type" in _norm(t))
+            session, lambda t: "ironing type" in _norm(t),
+            stop_matcher=_after_ironing)
         print(f"{LOG} ironing type row: {txt_t!r} rect={rect_t} y={y_t}")
         _opened, ui_click = (set_combo_at_row(session, y_t, "Top surfaces")
                              if y_t else (False, False))
@@ -352,17 +368,20 @@ def main() -> int:
         time.sleep(2.0)
 
         ok_flow, old_flow, new_flow = set_row_float(
-            session, lambda t: "ironing flow" in _norm(t), "10")
+            session, lambda t: "ironing flow" in _norm(t), "10",
+            stop_matcher=_after_ironing)
         print(f"{LOG} ironing flow: {old_flow!r} -> {new_flow!r} "
               f"ok={ok_flow}")
         time.sleep(2.0)
         ok_sp, old_sp, new_sp = set_row_float(
-            session, lambda t: "ironing spacing" in _norm(t), "0.15")
+            session, lambda t: "ironing spacing" in _norm(t), "0.15",
+            stop_matcher=_after_ironing)
         print(f"{LOG} ironing spacing: {old_sp!r} -> {new_sp!r} "
               f"ok={ok_sp}")
         time.sleep(2.0)
         ok_speed, old_speed, new_speed = set_row_float(
-            session, lambda t: "ironing speed" in _norm(t), "60")
+            session, lambda t: "ironing speed" in _norm(t), "60",
+            stop_matcher=_after_ironing)
         print(f"{LOG} ironing speed: {old_speed!r} -> {new_speed!r} "
               f"ok={ok_speed}")
         time.sleep(5.0)
