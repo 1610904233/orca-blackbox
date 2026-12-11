@@ -344,7 +344,7 @@ CASES: dict[str, dict] = {
     "m8x_258_arc_precision_combo": {
         "file": "tests/plate_combo/m8x_258_arc_precision_combo.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #258 待录屏确认
+        "suite": "regression", "enabled": True,  # #258 已录屏确认
     },
     "probe_250_clone": {
         "file": "diag/probe_250_clone.py",
