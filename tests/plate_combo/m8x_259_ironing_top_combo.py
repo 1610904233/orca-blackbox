@@ -271,10 +271,15 @@ def set_combo_at_row(session, y_row, target, rect=None, log=LOG):
           f"{' | '.join(t for t, *_ in words)[:160]!r}")
     rows = {}
     for t_w, x, y, w_w, w_h in words:
-        rows.setdefault(round(y / 14), []).append((t_w, x, y, w_w, w_h))
+        # group by BASELINE (y+h), not word top: 'All' and 'top' differ in
+        # glyph height and their tops fall in different 14px buckets
+        # (measured 12-13, target 'All top surfaces' split across rows).
+        rows.setdefault(round((y + w_h) / 14), []).append(
+            (t_w, x, y, w_w, w_h))
     for key in sorted(rows):
         toks = sorted(rows[key], key=lambda t: t[1])
         txt = " ".join(t[0] for t in toks).lower()
+        print(f"{log} popup row[{key}]={txt!r}")
         if target.lower() in txt:
             x0 = toks[0][1]
             x1 = toks[-1][1] + toks[-1][3]
