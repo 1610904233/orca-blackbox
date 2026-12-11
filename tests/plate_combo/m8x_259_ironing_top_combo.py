@@ -377,19 +377,19 @@ def main() -> int:
         rect_t, y_t, txt_t = find_row(
             session, lambda t: "ironing type" in _norm(t))
         print(f"{LOG} ironing type row: {txt_t!r} rect={rect_t} y={y_t}")
-        _opened, ui_click = (set_combo_at_row(session, y_t, "Top surfaces",
+        _opened, ui_click = (set_combo_at_row(session, y_t, "All top surfaces",
                                               rect=rect_t)
                              if y_t else (False, False))
-        print(f"{LOG} ironing type -> Top surfaces: opened={_opened} "
+        print(f"{LOG} ironing type -> All top surfaces: opened={_opened} "
               f"clicked={ui_click} alive={session.alive()}")
         pp.neutralize_focus(session)
-        results["ironing_type=Top surfaces 写入"] = (
+        results["ironing_type=top（All top surfaces）写入"] = (
             f"PASS (opened={_opened}, clicked={ui_click})"
             if rect_t and _opened and ui_click
             else f"FAIL (row={txt_t!r}, opened={_opened}, "
                  f"clicked={ui_click})")
         time.sleep(12.0)
-        if not results["ironing_type=Top surfaces 写入"].startswith("PASS"):
+        if not results["ironing_type=top（All top surfaces）写入"].startswith("PASS"):
             return m7.m7_verdict(results)
         pp.click_tab(session, "Strength", "loops")
         pp.click_tab(session, "Quality", "height")
