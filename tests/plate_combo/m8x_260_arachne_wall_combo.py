@@ -10,14 +10,18 @@
 #       墙线按分布数过渡、无 0 宽线，外轮廓和总墙数不异常。
 #
 # 实测口径（12-11）：
-#   - 模型 = Add Primitive > Text（对象名 'Embossed text'，61.95×7.31×1mm），
-#     无输入对话框；
+#   - 模型 = Add Primitive > Text（对象名 'Embossed text'，默认文字
+#     "snapmaker"，61.95×7.31×1mm），无输入对话框；
 #   - Arachne 数值行只在 wall_generator=arachne 后渲染，必须先切组合再设值；
+#   - 预设默认已有 5/6 个值（仅 distribution_count=1 与 generator 变化）；
+#   - 组合行贴近视口底边时 popup 只剩 46px，第二行 'Arachne' 被裁切、
+#     点击不提交；先向下滚 3 档把该行抬起，再开 popup（实测修复）；
+#   - 长标签换行："Wall transitioning threshold / angle" 与
+#     "Wall transitioning filter / margin" 需按首行短语匹配；
 #   - G-code 每段挤出前有 ';WIDTH:<mm>'：用它量变宽度与 0 宽线；
-#   - 外轮廓连续 = 与 Classic 基线对照：外轮廓总长比 0.9~1.1 且闭合链数
-#     不低于基线 90%；Arachne 在变宽度过渡处会把个别外轮廓链切成开放段
-#     （实测每层 6 条，端点间距 0.3~1.1mm），但材料长度与闭合轮廓不缺失；
-#   - 判据在有实际数据后标定（对照 Classic 基线）。
+#   - 实测：墙宽唯一值 3→234、最小 0.42→0.349mm（无 0 宽）；
+#     闭合链 90→95、外轮廓总长比 0.982、Arachne 每层切出 6 条开放段
+#     （0.3~1.1mm，属变宽度过渡），墙段 3248→3671。
 #
 # 录像: artifacts/shots/m8x_260_arachne_wall_combo/m8x_260_arachne_wall_combo_run.mp4
 import math
