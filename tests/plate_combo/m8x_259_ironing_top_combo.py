@@ -211,18 +211,42 @@ def find_row(session, matcher, max_down=32, stop_matcher=None):
     return None, None, ""
 
 
-def set_combo_at_row(session, y_row, target, log=LOG):
-    """Open the ComboBox on the OCR row `y_row` and click the popup row whose
-    text contains the FULL label `target` (so 'Top surfaces' cannot be
-    confused with 'Topmost surface'). Returns (found, clicked)."""
+def set_combo_at_row(session, y_row, target, rect=None, log=LOG):
+    """Open the options combo on the OCR row `y_row` and click the popup row
+    whose text contains the FULL label `target` (so 'Top surfaces' cannot be
+    confused with 'Topmost surface'). Returns (found, clicked).
+
+    MEASURED 12-11: `option_combo_at` finds nothing here — Orca paints the
+    combo value and the control class/size does not match its ComboBox
+    filter. Resolve the control under the value text with WindowFromPoint
+    (m5h's find_option_combo mechanic) instead."""
+    import ctypes
     import numpy as np
     from harness import export_util, mix_dialog_util as mdu, winutil
     from harness import process_panel as pp
-    hit = pp.option_combo_at(session, y_row)
-    print(f"{log} combo at y={y_row}: {hit}")
-    if not hit:
-        return False, False
-    r, h, cur = hit
+    h = None
+    cur = ""
+    if rect is not None:
+        f = pp.frect(session)
+        sx = f[0] + max(rect[0] + 180, rect[2] - 30)
+        sy = f[1] + y_row
+        h = winutil.window_from_screen_point(sx, sy)
+        print(f"{log} value point ({sx},{sy}) hwnd={h}")
+        if h and h != session.hwnd:
+            buf = ctypes.create_unicode_buffer(256)
+            winutil.user32.GetWindowTextW(h, buf, 256)
+            cur = buf.value
+        else:
+            h = None
+    if h:
+        r = winutil.window_rect(h)
+    else:
+        hit = pp.option_combo_at(session, y_row)
+        print(f"{log} fallback option_combo_at: {hit}")
+        if not hit:
+            return False, False
+        r, h, cur = hit
+    print(f"{log} combo hwnd=0x{h:x} rect={r} text={cur!r}")
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     winutil.msg_click_screen(cx, cy, session.hwnd)
     popup = None
@@ -353,7 +377,8 @@ def main() -> int:
         rect_t, y_t, txt_t = find_row(
             session, lambda t: "ironing type" in _norm(t))
         print(f"{LOG} ironing type row: {txt_t!r} rect={rect_t} y={y_t}")
-        _opened, ui_click = (set_combo_at_row(session, y_t, "Top surfaces")
+        _opened, ui_click = (set_combo_at_row(session, y_t, "Top surfaces",
+                                              rect=rect_t)
                              if y_t else (False, False))
         print(f"{LOG} ironing type -> Top surfaces: opened={_opened} "
               f"clicked={ui_click} alive={session.alive()}")
