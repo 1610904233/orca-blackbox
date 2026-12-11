@@ -116,27 +116,47 @@ def extrusion_signature(segments):
 
 
 def line_spacing(iron_segs):
-    """Median perpendicular pitch of the ironing line clusters."""
+    """Median perpendicular pitch of the ironing HATCH lines.
+
+    MEASURED 12-11: the top surface is ironed with 45° hatch lines plus
+    ~0.1-0.2mm axis-aligned connectors at the boundary (serpentine turns).
+    Mixing both gave a bogus 0.106 median; the hatch itself is 0.150.
+    Keep the long segments, take their dominant direction, and cluster the
+    midpoint offsets along that direction's normal."""
     segs = [s for _z, s in iron_segs if s["l"] > 0.5]
     if not segs:
         return None, 0
-    dx = sum(abs(s["x"] - s["x0"]) for s in segs)
-    dy = sum(abs(s["y"] - s["y0"]) for s in segs)
-    if dx >= dy:
-        vals = sorted((s["y0"] + s["y"]) / 2 for s in segs)
-    else:
-        vals = sorted((s["x0"] + s["x"]) / 2 for s in segs)
+    long = [s for s in segs if s["l"] >= 1.0]
+    use = long if len(long) >= 3 else segs
+    angs = Counter(
+        round(math.degrees(math.atan2(s["y"] - s["y0"],
+                                      s["x"] - s["x0"])) % 180, 1)
+        for s in use)
+    ang = angs.most_common(1)[0][0]
+    use = [s for s in use
+           if abs((round(math.degrees(math.atan2(s["y"] - s["y0"],
+                                                 s["x"] - s["x0"]))
+                        % 180) - ang + 90) % 180 - 90) <= 1.0]
+    a = math.radians(ang)
+    nx, ny = -math.sin(a), math.cos(a)
+    offs = sorted(nx * (s["x0"] + s["x"]) / 2
+                  + ny * (s["y0"] + s["y"]) / 2 for s in use)
     clusters = []
-    for v in vals:
-        if clusters and abs(v - clusters[-1][-1]) <= 0.04:
+    for v in offs:
+        if clusters and abs(v - clusters[-1][-1]) <= 0.02:
             clusters[-1].append(v)
         else:
             clusters.append([v])
     centers = [sum(c) / len(c) for c in clusters]
-    diffs = [b - a for a, b in zip(centers, centers[1:]) if b - a > 0.03]
+    diffs = [b - a2 for a2, b in zip(centers, centers[1:]) if b - a2 > 0.02]
     if not diffs:
         return None, len(centers)
     return statistics.median(diffs), len(centers)
+
+
+def header_val(txt, key):
+    m = re.search(rf"; {key}\s*[:=]\s*([^\n]+)", txt)
+    return m.group(1).strip() if m else None
 
 
 def add_cube(session):
@@ -476,13 +496,15 @@ def main() -> int:
         tot_l = sum(s["l"] for _z, s in iron1)
         e_per_mm = tot_e / tot_l if tot_l else None
         try:
-            fil = float(echo1.get("filament_diameter", "1.75"))
-            lh = float(echo1.get("layer_height", "0"))
+            # filament_diameter is a multi-filament list: '1.75,1.75,...'
+            fil_s = header_val(txt1, "filament_diameter") or "1.75"
+            fil = float(re.match(r"[0-9.]+", fil_s).group(0))
+            lh = float(header_val(txt1, "layer_height") or 0)
             sp = float(echo1.get("ironing_spacing", "0").rstrip("mm"))
             flow = float(echo1.get("ironing_flow", "0").rstrip("%")) / 100.0
             expect = (sp * lh * flow
                       / (math.pi * (fil / 2.0) ** 2)) if lh and sp else None
-        except ValueError:
+        except (ValueError, AttributeError):
             expect = None
         print(f"{LOG} ironing E/mm={e_per_mm} expected={expect} "
               f"(E={tot_e:.4f}, len={tot_l:.2f})")
