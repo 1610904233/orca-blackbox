@@ -410,7 +410,7 @@ def main() -> int:
               f"ok={ok_flow}")
         time.sleep(2.0)
         ok_sp, old_sp, new_sp = set_row_float(
-            session, lambda t: "ironing line spacing" in _norm(t), "0.15",
+            session, lambda t: "line spacing" in _norm(t), "0.15",
             stop_matcher=_after_ironing)
         print(f"{LOG} ironing spacing: {old_sp!r} -> {new_sp!r} "
               f"ok={ok_sp}")
