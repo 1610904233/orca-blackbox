@@ -36,6 +36,12 @@ LOG = "[m8x259]"
 KEYS = ("ironing_type", "ironing_flow", "ironing_spacing", "ironing_speed")
 
 
+def _norm(t):
+    """Tesseract reads the capital-I label 'Ironing' as 'lroning' under this
+    font (measured 12-11 scan frames) — normalize before matching."""
+    return t.replace("lroning", "ironing")
+
+
 def parse_gcode(txt):
     """header echoes + {z: [positive-E segments]} for M83 G-code."""
     echo = {}
@@ -187,6 +193,60 @@ def find_row(session, matcher, max_down=45):
     return None, None, ""
 
 
+def set_combo_at_row(session, y_row, target, log=LOG):
+    """Open the ComboBox on the OCR row `y_row` and click the popup row whose
+    text contains the FULL label `target` (so 'Top surfaces' cannot be
+    confused with 'Topmost surface'). Returns (found, clicked)."""
+    import numpy as np
+    from harness import export_util, mix_dialog_util as mdu, winutil
+    from harness import process_panel as pp
+    hit = pp.option_combo_at(session, y_row)
+    print(f"{log} combo at y={y_row}: {hit}")
+    if not hit:
+        return False, False
+    r, h, cur = hit
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    winutil.msg_click_screen(cx, cy, session.hwnd)
+    popup = None
+    for _ in range(20):
+        popup = export_util.wait_popup(session.pid, timeout_s=0.5)
+        if popup:
+            break
+    print(f"{log} popup: {popup}")
+    if not popup:
+        return True, False
+    pr, ph = popup[2], popup[3]
+    time.sleep(0.8)
+    words = []
+    for _attempt in range(3):
+        w, hgt, bgra = winutil.capture_window(ph)
+        img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
+        words = mdu.ocr_words_img(img, scale=3)
+        if words:
+            break
+        time.sleep(0.6)
+    print(f"{log} popup rows: "
+          f"{' | '.join(t for t, *_ in words)[:160]!r}")
+    rows = {}
+    for t_w, x, y, w_w, w_h in words:
+        rows.setdefault(round(y / 14), []).append((t_w, x, y, w_w, w_h))
+    for key in sorted(rows):
+        toks = sorted(rows[key], key=lambda t: t[1])
+        txt = " ".join(t[0] for t in toks).lower()
+        if target.lower() in txt:
+            x0 = toks[0][1]
+            x1 = toks[-1][1] + toks[-1][3]
+            y0 = min(t[2] for t in toks)
+            y1 = max(t[2] + t[4] for t in toks)
+            winutil.msg_click_screen(pr[0] + (x0 + x1) // 2,
+                                     pr[1] + (y0 + y1) // 2)
+            print(f"{log} popup click {txt!r}")
+            time.sleep(1.5)
+            return True, True
+    print(f"{log} popup target {target!r} not found")
+    return True, False
+
+
 def set_row_float(session, matcher, value):
     from harness import mix_dialog_util as mdu
     from harness import process_panel as pp
@@ -265,21 +325,44 @@ def main() -> int:
         if not tab:
             return m7.m7_verdict(results)
 
-        # Floats first, combo last: the Ironing Type commit rebuilds the page
-        # and scrolling during that rebuild killed the app twice (PITFALLS
-        # 17.9), so everything that needs wheel interaction happens before it.
+        # Ironing Type FIRST: with 'No ironing' the detail rows (flow /
+        # spacing / speed) are not rendered at all — measured 12-11, the OCR
+        # scans went straight from 'Convert holes to polyholes' to
+        # 'Ironing type'. The commit also rebuilds the page, so the wheel
+        # must stay idle until the long settle + tab round-trip (PITFALLS
+        # 17.9 / m5h).
+        rect_t, y_t, txt_t = find_row(
+            session, lambda t: "ironing type" in _norm(t))
+        print(f"{LOG} ironing type row: {txt_t!r} rect={rect_t} y={y_t}")
+        _opened, ui_click = (set_combo_at_row(session, y_t, "Top surfaces")
+                             if y_t else (False, False))
+        print(f"{LOG} ironing type -> Top surfaces: opened={_opened} "
+              f"clicked={ui_click} alive={session.alive()}")
+        pp.neutralize_focus(session)
+        results["ironing_type=Top surfaces 写入"] = (
+            f"PASS (opened={_opened}, clicked={ui_click})"
+            if rect_t and _opened and ui_click
+            else f"FAIL (row={txt_t!r}, opened={_opened}, "
+                 f"clicked={ui_click})")
+        time.sleep(12.0)
+        if not results["ironing_type=Top surfaces 写入"].startswith("PASS"):
+            return m7.m7_verdict(results)
+        pp.click_tab(session, "Strength", "loops")
+        pp.click_tab(session, "Quality", "height")
+        time.sleep(2.0)
+
         ok_flow, old_flow, new_flow = set_row_float(
-            session, lambda t: "ironing flow" in t, "10")
+            session, lambda t: "ironing flow" in _norm(t), "10")
         print(f"{LOG} ironing flow: {old_flow!r} -> {new_flow!r} "
               f"ok={ok_flow}")
         time.sleep(2.0)
         ok_sp, old_sp, new_sp = set_row_float(
-            session, lambda t: "ironing spacing" in t, "0.15")
+            session, lambda t: "ironing spacing" in _norm(t), "0.15")
         print(f"{LOG} ironing spacing: {old_sp!r} -> {new_sp!r} "
               f"ok={ok_sp}")
         time.sleep(2.0)
         ok_speed, old_speed, new_speed = set_row_float(
-            session, lambda t: "ironing speed" in t, "60")
+            session, lambda t: "ironing speed" in _norm(t), "60")
         print(f"{LOG} ironing speed: {old_speed!r} -> {new_speed!r} "
               f"ok={ok_speed}")
         time.sleep(5.0)
@@ -289,23 +372,6 @@ def main() -> int:
             else f"FAIL (flow={ok_flow}/{new_flow}, spacing={ok_sp}/{new_sp}, "
                  f"speed={ok_speed}/{new_speed})")
         if not results["3 项熨烫数值写入"].startswith("PASS"):
-            return m7.m7_verdict(results)
-
-        rect_t, y_t, txt_t = find_row(
-            session, lambda t: "ironing type" in t)
-        print(f"{LOG} ironing type row: {txt_t!r} rect={rect_t} y={y_t}")
-        _opened, ui_conf = pp.set_combo_by_popup(
-            session, ("no", "ironing"), "Top", log=LOG, psm=6)
-        print(f"{LOG} ironing type -> Top surfaces: opened={_opened} "
-              f"ui_confirmed={ui_conf} alive={session.alive()}")
-        pp.neutralize_focus(session)
-        results["ironing_type=Top surfaces 写入"] = (
-            f"PASS (opened={_opened}, ui_confirmed={ui_conf})"
-            if rect_t and _opened else f"FAIL (row={txt_t!r}, "
-                                       f"opened={_opened})")
-        # LONG settle: rebuild + wheel do not mix here (m5h/PITFALLS 17.9).
-        time.sleep(12.0)
-        if not results["ironing_type=Top surfaces 写入"].startswith("PASS"):
             return m7.m7_verdict(results)
 
         state = m7.wait_slice_button_ready(session, timeout_s=120)
