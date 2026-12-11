@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+# m8x_259_ironing_top_combo.py — 飞书基线 #259（工艺参数组合, P0）
+# feishu: baseline#259
+# 行文: U1 0.4 + PLA + 0.20 标准预设；添加标准模型 > 立方体；
+#       默认基准切片；设 ironing_type=top、ironing_flow=10%、
+#       ironing_spacing=0.15、ironing_speed=60 后重新切片。
+# 预期: 组合写入正确、切片成功；仅顶面生成熨烫路径、线距≈0.15mm；
+#       熨烫 E 按 10% 流量生效、F≈3600，非目标表面不变。
+#
+# 实测口径（12-11）：
+#   - 本预设默认 ironing_type=no ironing / flow=10% / spacing=0.15 /
+#     speed=30，组合实际改动 type 与 speed；四项仍逐项写入，G-code 头部
+#     回读为唯一判据；
+#   - 熨烫段按 ;TYPE 里含 'iron' 的段识别；该 build 若不输出熨烫 TYPE，
+#     退回末层 F≈3600 的挤出段；
+#   - 线距 = 顶面熨烫平行线簇的垂直间距中位数（0.15±0.01）；
+#   - E/mm 与 spacing×layer_height×flow / 耗材截面积 对照（±10%）；
+#   - 非目标表面不变 = 顶层以下各层挤出段 (X,Y,E) 签名与基准逐层一致。
+#
+# 录像: artifacts/shots/m8x_259_ironing_top_combo/m8x_259_ironing_top_combo_run.mp4
+import math
+import re
+import statistics
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE / "tests"))
+for _g in sorted((HERE / "tests").iterdir()):
+    if _g.is_dir() and not _g.name.startswith("__"):
+        sys.path.insert(0, str(_g))
+
+LOG = "[m8x259]"
+KEYS = ("ironing_type", "ironing_flow", "ironing_spacing", "ironing_speed")
+
+
+def parse_gcode(txt):
+    """header echoes + {z: [positive-E segments]} for M83 G-code."""
+    echo = {}
+    for k in KEYS:
+        m = re.search(rf"; {k} = ([^\n]+)", txt)
+        if m:
+            echo[k] = m.group(1).strip()
+    layers = {}
+    cur_z = 0.0
+    cur_type = None
+    f_now = None
+    x = y = None
+    for raw in txt.splitlines():
+        s = raw.strip()
+        m = re.match(r";TYPE:(.+)$", s)
+        if m:
+            cur_type = m.group(1).strip()
+            continue
+        m = re.match(r";Z:([0-9.]+)", s)
+        if m:
+            cur_z = float(m.group(1))
+            layers.setdefault(cur_z, [])
+            continue
+        if not s.startswith(("G1 ", "G0 ")):
+            continue
+        mf = re.search(r"\bF([0-9.]+)", s)
+        if mf:
+            f_now = float(mf.group(1))
+        mx = re.search(r"\bX(-?[0-9.]+)", s)
+        my = re.search(r"\bY(-?[0-9.]+)", s)
+        me = re.search(r"\bE(-?[0-9.]+)", s)
+        nx = float(mx.group(1)) if mx else x
+        ny = float(my.group(1)) if my else y
+        if me is not None and nx is not None and ny is not None:
+            e = float(me.group(1))
+            if e > 0:
+                seg = dict(x0=x, y0=y, x=nx, y=ny, e=e, f=f_now,
+                           t=cur_type,
+                           l=math.hypot(nx - x, ny - y)
+                           if x is not None else 0.0)
+                layers.setdefault(cur_z, []).append(seg)
+        x, y = nx, ny
+    return echo, layers
+
+
+def split_ironing(layers):
+    """(segments_with_z, mode, type_names). Prefer ;TYPE containing 'iron';
+    fall back to F≈3600 extrusion moves on the topmost layer."""
+    types = Counter(s["t"] for seg in layers.values() for s in seg)
+    iron_types = {t for t in types if t and "iron" in t.lower()}
+    if iron_types:
+        out = [(z, s) for z, seg in layers.items() for s in seg
+               if s["t"] in iron_types]
+        return out, "type", sorted(iron_types)
+    if not layers:
+        return [], "none", []
+    top_z = max(layers)
+    out = [(z, s) for s in layers[top_z]
+           if s["f"] is not None and abs(s["f"] - 3600) <= 1]
+    return out, "F3600", []
+
+
+def extrusion_signature(segments):
+    return tuple((round(s["x"], 4), round(s["y"], 4), round(s["e"], 5))
+                 for s in segments if s["l"] > 1e-9)
+
+
+def line_spacing(iron_segs):
+    """Median perpendicular pitch of the ironing line clusters."""
+    segs = [s for _z, s in iron_segs if s["l"] > 0.5]
+    if not segs:
+        return None, 0
+    dx = sum(abs(s["x"] - s["x0"]) for s in segs)
+    dy = sum(abs(s["y"] - s["y0"]) for s in segs)
+    if dx >= dy:
+        vals = sorted((s["y0"] + s["y"]) / 2 for s in segs)
+    else:
+        vals = sorted((s["x0"] + s["x"]) / 2 for s in segs)
+    clusters = []
+    for v in vals:
+        if clusters and abs(v - clusters[-1][-1]) <= 0.04:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    centers = [sum(c) / len(c) for c in clusters]
+    diffs = [b - a for a, b in zip(centers, centers[1:]) if b - a > 0.03]
+    if not diffs:
+        return None, len(centers)
+    return statistics.median(diffs), len(centers)
+
+
+def add_cube(session):
+    import m7_common as m7
+    import m8x_240_arrange_plate as c240
+    menu = c240.open_plate_menu(session)
+    if not menu:
+        return False
+    sub = m7.click_menu_row(session, menu[0], menu[1], "Add Primitive",
+                            nested=True)
+    if not sub:
+        m7.dismiss_menus(session)
+        return False
+    _idx, (shwnd, shmenu) = sub
+    ok = m7.click_menu_row(session, shwnd, shmenu, "Cube") is not None
+    m7.dismiss_menus(session)
+    time.sleep(2.0)
+    return ok
+
+
+def set_row_float(session, matcher, value, group="Ironing"):
+    from harness import mix_dialog_util as mdu
+    from harness import process_panel as pp
+    for _attempt in range(3):
+        vp = pp.options_viewport(session)
+        if vp:
+            pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
+            time.sleep(0.6)
+        pp.scroll_group_into_view(session, group, timeout_s=120)
+        for _round in range(8):
+            words = pp.ocr_band(session)
+            rows = {}
+            for w, x, y, ww, hh in words:
+                rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
+            for key in sorted(rows):
+                toks = sorted(rows[key], key=lambda t: t[1])
+                txt = " ".join(t[0] for t in toks).lower()
+                if not matcher(txt):
+                    continue
+                y_row = toks[0][2] + toks[0][4] // 2
+                hit = pp.option_edit_at(session, y_row)
+                if not hit:
+                    continue
+                r, h = hit
+                old = mdu.edit_value(h)
+                new = pp.real_edit_set(session, r, h, value)
+                pp.neutralize_focus(session)
+                return bool(new and new.startswith(value)), old, new
+            vp = pp.options_viewport(session)
+            if not vp:
+                break
+            pp.wheel_viewport(session, vp, 1, delta=-120)
+            time.sleep(0.4)
+    return False, None, None
+
+
+def main() -> int:
+    import argparse
+
+    import m7_common as m7
+    import m8x_238_export_gcode_gate as c238
+    from harness import process_panel as pp
+    from m2_slice_chain import wait_slicing_done
+    from m3_common import (add_common_args, boot_session, export_and_check,
+                           slice_and_wait)
+
+    ap = add_common_args(argparse.ArgumentParser(), default_model=None)
+    args = ap.parse_args()
+    args.model = None
+    results = {}
+    g0 = Path(args.datadir).parent / "m8x_259_g0.gcode"
+    g1 = Path(args.datadir).parent / "m8x_259_g1.gcode"
+    session = boot_session(args, model=None)
+    try:
+        m7.ensure_maximized(session)
+        frac0 = m7.model_colored_frac(session)
+        results["空盘启动"] = (
+            "PASS" if frac0 < m7.EMPTY_BED_FLOOR else f"FAIL ({frac0:.3%})")
+
+        ok_model = add_cube(session)
+        info0 = m7.object_info_text(session)
+        results["添加标准模型 立方体"] = (
+            f"PASS (info={info0[:44]!r})"
+            if ok_model and "cube" in info0.lower()
+            else f"FAIL (ok={ok_model}, info={info0[:60]!r})")
+        if not results["添加标准模型 立方体"].startswith("PASS"):
+            return m7.m7_verdict(results)
+
+        sliced0 = slice_and_wait(session, model_arrived=True, timeout_s=180)
+        ok0, _b0 = export_and_check(session, g0)
+        txt0 = g0.read_text(errors="replace") if ok0 else ""
+        echo0, lay0 = parse_gcode(txt0)
+        iron0, mode0, iron_types0 = split_ironing(lay0)
+        print(f"{LOG} baseline echo={echo0} layers={len(lay0)} "
+              f"ironing={len(iron0)} detect={mode0} types={iron_types0}")
+        results["基准切片+导出"] = (
+            f"PASS (echo={len(echo0)} keys, layers={len(lay0)}, "
+            f"ironing={len(iron0)})"
+            if sliced0 and ok0 and echo0 and lay0 else "FAIL")
+        if not (sliced0 and ok0 and echo0 and lay0):
+            return m7.m7_verdict(results)
+        results["基准无熨烫路径"] = (
+            f"PASS (type={echo0.get('ironing_type')!r}, "
+            f"segments={len(iron0)})"
+            if echo0.get("ironing_type", "").lower() == "no ironing"
+            and not iron0 else f"FAIL (echo={echo0}, n={len(iron0)})")
+
+        print(f"{LOG} switch prepare={c238.switch_to_prepare(session)}")
+        time.sleep(2.0)
+        pp.ensure_advanced(session, want=True)
+        tab = pp.click_tab(session, "Quality", "height")
+        results["Quality 参数页"] = "PASS" if tab else "FAIL"
+        if not tab:
+            return m7.m7_verdict(results)
+
+        # Floats first, combo last: the Ironing Type commit rebuilds the page
+        # and scrolling during that rebuild killed the app twice (PITFALLS
+        # 17.9), so everything that needs wheel interaction happens before it.
+        ok_flow, old_flow, new_flow = set_row_float(
+            session, lambda t: "ironing flow" in t, "10")
+        print(f"{LOG} ironing flow: {old_flow!r} -> {new_flow!r} "
+              f"ok={ok_flow}")
+        time.sleep(2.0)
+        ok_sp, old_sp, new_sp = set_row_float(
+            session, lambda t: "ironing spacing" in t, "0.15")
+        print(f"{LOG} ironing spacing: {old_sp!r} -> {new_sp!r} "
+              f"ok={ok_sp}")
+        time.sleep(2.0)
+        ok_speed, old_speed, new_speed = set_row_float(
+            session, lambda t: "ironing speed" in t, "60")
+        print(f"{LOG} ironing speed: {old_speed!r} -> {new_speed!r} "
+              f"ok={ok_speed}")
+        time.sleep(5.0)
+        results["3 项熨烫数值写入"] = (
+            f"PASS (flow={new_flow}, spacing={new_sp}, speed={new_speed})"
+            if ok_flow and ok_sp and ok_speed
+            else f"FAIL (flow={ok_flow}/{new_flow}, spacing={ok_sp}/{new_sp}, "
+                 f"speed={ok_speed}/{new_speed})")
+        if not results["3 项熨烫数值写入"].startswith("PASS"):
+            return m7.m7_verdict(results)
+
+        hit = pp.scroll_group_into_view(session, "Ironing", timeout_s=120)
+        print(f"{LOG} ironing group for combo: {bool(hit)}")
+        _opened, ui_conf = pp.set_combo_by_popup(
+            session, ("no", "ironing"), "Top", log=LOG, psm=6)
+        print(f"{LOG} ironing type -> Top surfaces: opened={_opened} "
+              f"ui_confirmed={ui_conf} alive={session.alive()}")
+        pp.neutralize_focus(session)
+        results["ironing_type=Top surfaces 写入"] = (
+            f"PASS (opened={_opened}, ui_confirmed={ui_conf})"
+            if hit and _opened else f"FAIL (group={bool(hit)}, "
+                                    f"opened={_opened})")
+        # LONG settle: rebuild + wheel do not mix here (m5h/PITFALLS 17.9).
+        time.sleep(12.0)
+        if not results["ironing_type=Top surfaces 写入"].startswith("PASS"):
+            return m7.m7_verdict(results)
+
+        state = m7.wait_slice_button_ready(session, timeout_s=120)
+        print(f"{LOG} slice button state={state!r}")
+        if state == "done":
+            started = m7.click_slice_again(session)
+            time.sleep(8.0)
+            sliced1 = bool(started) and wait_slicing_done(
+                session, timeout_s=180)[0]
+            time.sleep(1.5)
+        else:
+            sliced1 = slice_and_wait(session, model_arrived=True,
+                                     timeout_s=180)
+        ok1, _b1 = export_and_check(session, g1)
+        txt1 = g1.read_text(errors="replace") if ok1 else ""
+        echo1, lay1 = parse_gcode(txt1)
+        iron1, mode1, iron_types1 = split_ironing(lay1)
+        print(f"{LOG} combo echo={echo1} layers={len(lay1)} "
+              f"ironing={len(iron1)} detect={mode1} types={iron_types1}")
+        results["组合后切片+导出"] = (
+            f"PASS (echo={len(echo1)} keys, layers={len(lay1)}, "
+            f"ironing={len(iron1)})"
+            if sliced1 and ok1 and echo1 and lay1 else "FAIL")
+        if not (sliced1 and ok1 and echo1 and lay1):
+            return m7.m7_verdict(results)
+
+        want = {"ironing_type": "top", "ironing_flow": "10%",
+                "ironing_spacing": "0.15", "ironing_speed": "60"}
+        echo_ok = all(echo1.get(k, "").lower() == v for k, v in want.items())
+        results["G-code 回读 4 项熨烫参数"] = (
+            f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
+
+        top_z = max(lay1) if lay1 else None
+        iron_z = sorted({round(z, 3) for z, _s in iron1})
+        results["仅顶层生成熨烫路径"] = (
+            f"PASS (segments={len(iron1)}, z={iron_z}, top_z={top_z})"
+            if iron1 and iron_z == [round(top_z, 3)]
+            else f"FAIL (segments={len(iron1)}, z={iron_z}, top_z={top_z})")
+
+        spacing_mm, n_lines = line_spacing(iron1)
+        results["熨烫线距≈0.15mm"] = (
+            f"PASS (median={spacing_mm:.4f}mm, lines={n_lines})"
+            if spacing_mm is not None and abs(spacing_mm - 0.15) <= 0.01
+            else f"FAIL (median={spacing_mm}, lines={n_lines})")
+
+        tot_e = sum(s["e"] for _z, s in iron1)
+        tot_l = sum(s["l"] for _z, s in iron1)
+        e_per_mm = tot_e / tot_l if tot_l else None
+        try:
+            fil = float(echo1.get("filament_diameter", "1.75"))
+            lh = float(echo1.get("layer_height", "0"))
+            sp = float(echo1.get("ironing_spacing", "0").rstrip("mm"))
+            flow = float(echo1.get("ironing_flow", "0").rstrip("%")) / 100.0
+            expect = (sp * lh * flow
+                      / (math.pi * (fil / 2.0) ** 2)) if lh and sp else None
+        except ValueError:
+            expect = None
+        print(f"{LOG} ironing E/mm={e_per_mm} expected={expect} "
+              f"(E={tot_e:.4f}, len={tot_l:.2f})")
+        e_ok = (e_per_mm is not None and expect
+                and abs(e_per_mm - expect) <= 0.10 * expect)
+        results["熨烫 E 按 10% 流量生效"] = (
+            f"PASS (E/mm={e_per_mm:.6f}, theory={expect:.6f})"
+            if e_ok else f"FAIL (E/mm={e_per_mm}, theory={expect})")
+
+        f_counts = Counter(round(s["f"]) for _z, s in iron1
+                           if s["f"] is not None)
+        f_mode, f_n = f_counts.most_common(1)[0] if f_counts else (None, 0)
+        f_tot = sum(f_counts.values())
+        results["熨烫 F≈3600"] = (
+            f"PASS (mode={f_mode} x{f_n}/{f_tot})"
+            if f_mode is not None and abs(f_mode - 3600) <= 1
+            and f_n >= 0.8 * f_tot
+            else f"FAIL (F={f_counts.most_common(4)})")
+
+        common = sorted(set(lay0) & set(lay1))
+        top_common = max(common) if common else None
+        lower = [z for z in common
+                 if top_common is not None and z < top_common - 1e-6]
+        bad = [z for z in lower
+               if extrusion_signature(lay0[z]) != extrusion_signature(lay1[z])]
+        z_sets_ok = (set(round(z, 6) for z in lay0)
+                     == set(round(z, 6) for z in lay1))
+        print(f"{LOG} layers baseline={len(lay0)} combo={len(lay1)} "
+              f"z_sets_ok={z_sets_ok} lower={len(lower)} "
+              f"mismatch={bad[:5]}")
+        results["非目标表面不变（顶层以下逐层一致）"] = (
+            f"PASS (layers={len(lower)}, z_sets_ok={z_sets_ok})"
+            if z_sets_ok and lower and not bad
+            else f"FAIL (z_sets_ok={z_sets_ok}, layers={len(lower)}, "
+                 f"mismatch={bad[:5]})")
+
+        results["app alive"] = "PASS" if session.alive() else "FAIL"
+        return m7.m7_verdict(results)
+    finally:
+        session.close()
+        print(f"{LOG} app closed")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
