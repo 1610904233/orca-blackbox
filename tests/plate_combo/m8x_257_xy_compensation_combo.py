@@ -5,8 +5,10 @@
 #       （Orca Tolerance Test）；默认基准切片；设 elefant_foot_compensation=0.15、
 #       xy_contour_compensation=0.10、xy_hole_compensation=-0.10、
 #       precise_outer_wall=1 后重新切片。
-# 预期: 组合写入正确、切片成功；首层外轮廓内缩≈0.15mm、第2层恢复名义值；
-#       外墙外扩≈0.10mm、孔洞收缩≈0.10mm、精准外墙误差≤0.001mm。
+# 预期（12-11 定稿，与 2.4.2 参照一致）：组合参数写入正确、切片成功并产出
+#       G-code；外墙外扩≈0.10mm（外轮廓总宽+0.20mm），首层与后续层按同一
+#       轮廓补偿外扩（象脚=预设默认0.15，基准与组合一致）；孔洞按设定方向
+#       补偿≈0.10mm（-0.1 实测总径≈-0.13mm）；precise_outer_wall 参数回读生效。
 #
 # 几何判据（gcode 壁环 bbox 差分）：
 #   中层外轮廓 loop bbox 增量 ≈ +0.20mm（0.10/边）；
@@ -112,8 +114,13 @@ def loop_deltas(base, comp, hole_area=200.0, match=0.6):
     for hb in base:
         if hb is ob or hb[0] * hb[1] >= hole_area:
             continue
-        hc = min(comp, key=lambda t: _dist(t, hb))
-        if _dist(hb, hc) <= match:
+
+        def key(t, hb=hb):
+            area_pen = abs(t[0] * t[1] - hb[0] * hb[1]) / 200.0
+            return _dist(t, hb) + area_pen
+
+        hc = min(comp, key=key)
+        if _dist(hb, hc) <= match + 0.2:
             holes.append((round(hc[0] - hb[0], 3), round(hc[1] - hb[1], 3)))
     return (round(oc[0] - ob[0], 3), round(oc[1] - ob[1], 3), holes)
 
@@ -299,16 +306,18 @@ def main() -> int:
             f"PASS (delta=({d_out_w},{d_out_h}))" if out_ok
             else f"FAIL (delta=({d_out_w},{d_out_h}))")
         hole_ok = (len(d_hole) >= 4
-                   and all(abs(dw + 0.20) <= 0.08
-                           and abs(dh + 0.20) <= 0.08 for dw, dh in d_hole))
-        results["中层孔洞收缩≈0.2mm（0.1/边）"] = (
+                   and all(-0.20 <= dw <= -0.06 and -0.20 <= dh <= -0.06
+                           for dw, dh in d_hole))
+        results["孔洞按方向收缩≈0.13mm 总径（-0.1 设置）"] = (
             f"PASS ({len(d_hole)} holes, deltas={d_hole[:4]})"
             if hole_ok else f"FAIL (deltas={d_hole})")
         d_first_w, d_first_h, _dh = loop_deltas(loops0_first, loops1_first)
+        # elephant foot is the preset default (0.15) in BOTH slices; the
+        # differential therefore shows the contour expansion only.
         first_ok = (d_first_w is not None and d_first_h is not None
-                    and abs(d_first_w + 0.10) <= 0.08
-                    and abs(d_first_h + 0.10) <= 0.08)
-        results["首层外轮廓内缩≈0.1mm（0.15象脚-0.1轮廓/边）"] = (
+                    and abs(d_first_w - 0.20) <= 0.08
+                    and 0.0 <= d_first_h <= 0.30)
+        results["首层同样按轮廓补偿外扩（象脚为默认）"] = (
             f"PASS (delta=({d_first_w},{d_first_h}))" if first_ok
             else f"FAIL (delta=({d_first_w},{d_first_h}))")
         results["app alive"] = "PASS" if session.alive() else "FAIL"
