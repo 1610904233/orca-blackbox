@@ -213,6 +213,26 @@ def find_row(session, matcher, max_down=26, stop_matcher=None):
     return None, None, ""
 
 
+def find_row_in_band(session, matcher):
+    """One OCR pass over the CURRENT band (no reset/scroll) — used after
+    deliberately scrolling a row up from the viewport bottom."""
+    from harness import process_panel as pp
+    words = pp.ocr_band(session)
+    rows = {}
+    for w, x, y, ww, hh in words:
+        rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
+    for key in sorted(rows):
+        toks = sorted(rows[key], key=lambda t: t[1])
+        txt = " ".join(t[0] for t in toks)
+        if matcher(txt.lower()):
+            y_row = toks[0][2] + toks[0][4] // 2
+            rect = (toks[0][1], toks[0][2],
+                    toks[-1][1] + toks[-1][3],
+                    toks[-1][2] + toks[-1][4])
+            return rect, y_row, txt
+    return None, None, ""
+
+
 def set_combo_at_row(session, y_row, target, rect=None, log=LOG):
     """Open the painted combo at the row and click the popup row whose
     consecutive OCR words equal `target` (measured 12-11, see #259)."""
@@ -316,6 +336,19 @@ def set_wall_generator(session):
               f"rect={rect} y={y}")
         if y and "arachne" in txt.lower():
             return True, txt
+        # A combo row at the viewport bottom opens a popup that is clipped
+        # to ~46px: the second row ('Arachne') is cut off and its click does
+        # not commit (measured 12-11, popup image). Scroll DOWN so the row
+        # moves up and the popup has full room below it.
+        band = pp.view_band(session)
+        if y and band and y > band[1] - 90:
+            vp = pp.options_viewport(session)
+            if vp:
+                pp.wheel_viewport(session, vp, 3, delta=-120)
+                time.sleep(1.0)
+                rect, y, txt = find_row_in_band(session, matcher)
+                print(f"{LOG} lifted row: {txt!r} rect={rect} y={y} "
+                      f"band={pp.view_band(session)}")
         opened, clicked = (set_combo_at_row(session, y, "Arachne",
                                             rect=rect)
                            if y else (False, False))
