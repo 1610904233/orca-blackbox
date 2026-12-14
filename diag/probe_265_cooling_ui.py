@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# probe_265_cooling_ui.py — open slot '...' > Edit > Material settings,
-# switch Advanced ON + Cooling, set overhang threshold 10% / fan speed 80%,
-# close, reopen and read back. diag-only.
+# probe_265_cooling_ui.py — Material settings > Advanced + Cooling:
+# threshold is an enum combo (50% -> 10%), fan speed is an Edit (100 -> 80).
+# diag-only; closes, reopens, reads back.
 import ctypes
 import sys
 import time
@@ -71,16 +71,14 @@ def rows_of(words):
     return out
 
 
-def dialog_edits(hwnd):
+def all_children(hwnd):
     from harness import winutil
     CB = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
     kids = []
     def cb(k, _l):
         kids.append(k); return True
     winutil.user32.EnumChildWindows(hwnd, CB(cb), 0)
-    return [(winutil.window_rect(k), k) for k in kids
-            if winutil.window_class(k) == "Edit"
-            and winutil.user32.IsWindowVisible(k)]
+    return [k for k in kids if winutil.user32.IsWindowVisible(k)]
 
 
 def click_advanced_right(session, dlg):
@@ -127,45 +125,116 @@ def wheel_dialog(dlg, notches=3, delta=-120):
     time.sleep(0.6)
 
 
-def set_field(session, dlg, pred, value):
-    from harness import winutil, mix_dialog_util as mdu
-    words = capture_words(dlg)
-    rows = rows_of(words)
+def dump_area(dlg, tag, y0=280, y1=430):
+    from harness import winutil
     ox, oy = winutil.client_to_screen(dlg, 0, 0)
-    target_y = None
-    for y, txt in rows:
-        if pred(txt.lower()):
-            target_y = y
-            print(f"{LOG} row {txt!r} y={y}")
-            break
-    if target_y is None:
-        print(f"{LOG} pred not found; rows={rows}")
-        return False
-    edits = dialog_edits(dlg)
+    for k in all_children(dlg):
+        c = winutil.window_class(k)
+        t = winutil.window_title(k)
+        r = winutil.window_rect(k)
+        ly = (r[1] + r[3]) // 2 - oy
+        if y0 <= ly <= y1 and c in ("Edit", "ComboBox", "wxWindowNR",
+                                    "Button"):
+            print(f"{LOG} {tag} ctrl {c!r} t={t!r} rect={r} cy={ly}")
+
+
+def set_edit_near(dlg, row_y, value):
+    from harness import winutil, mix_dialog_util as mdu
+    ox, oy = winutil.client_to_screen(dlg, 0, 0)
     best = None
-    for er, eh in edits:
-        cy = (er[1] + er[3]) // 2 - oy
-        if abs(cy - target_y) <= 18:
-            if best is None or er[0] < best[0][0]:
-                best = (er, eh)
+    for k in all_children(dlg):
+        if winutil.window_class(k) != "Edit":
+            continue
+        r = winutil.window_rect(k)
+        cy = (r[1] + r[3]) // 2 - oy
+        if abs(cy - row_y) <= 18:
+            if best is None or r[0] < best[0][0]:
+                best = (r, k)
     if not best:
-        print(f"{LOG} no edit near y={target_y}")
+        print(f"{LOG} no edit at y={row_y}")
         return False
-    er, eh = best
-    cx, cy = (er[0] + er[2]) // 2, (er[1] + er[3]) // 2
+    r, h = best
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     winutil.user32.SetCursorPos(cx, cy)
     time.sleep(0.2)
     winutil.real_click_screen(cx, cy)
     time.sleep(0.3)
-    winutil.select_all(eh)
-    winutil.msg_text(eh, str(value))
+    winutil.select_all(h)
+    winutil.msg_text(h, str(value))
     time.sleep(0.3)
     buf = ctypes.create_unicode_buffer(64)
-    winutil.user32.GetWindowTextW(eh, buf, 64)
+    winutil.user32.GetWindowTextW(h, buf, 64)
     mdu._send_keys([(0x0D, False), (0x0D, True)])
     time.sleep(0.5)
-    print(f"{LOG} set -> {buf.value!r}")
+    print(f"{LOG} edit -> {buf.value!r}")
     return True
+
+
+def set_threshold_combo(session, dlg, row_y, target="10"):
+    import numpy as np
+    from harness import winutil, mix_dialog_util as mdu
+    ox, oy = winutil.client_to_screen(dlg, 0, 0)
+    cand = None
+    for k in all_children(dlg):
+        c = winutil.window_class(k)
+        if c not in ("ComboBox", "wxWindowNR", "Button"):
+            continue
+        r = winutil.window_rect(k)
+        cy = (r[1] + r[3]) // 2 - oy
+        if abs(cy - row_y) <= 20 and 50 <= (r[2] - r[0]) <= 200:
+            cand = (r, k, c, winutil.window_title(k))
+            print(f"{LOG} combo cand {c!r} t={cand[3]!r} rect={r} cy={cy}")
+            if c == "ComboBox":
+                break
+    if not cand:
+        print(f"{LOG} no combo lower at y={row_y}")
+        return False
+    r, k, c, txt = cand
+    if c == "ComboBox":
+        buf = ctypes.create_unicode_buffer(target)
+        idx = winutil.user32.SendMessageW(
+            k, 0x014C, 0xFFFFFFFF, ctypes.cast(buf, ctypes.c_void_p))  # CB_FINDSTRING
+        print(f"{LOG} CB_FINDSTRING {target} -> {idx}")
+        if idx < 0:
+            return False
+        winutil.user32.SendMessageW(k, 0x014E, idx, None)  # CB_SETCURSEL
+        parent = winutil.user32.GetParent(k)
+        cid = winutil.user32.GetDlgCtrlID(k)
+        if parent and cid:
+            winutil.user32.SendMessageW(parent, 0x0111,
+                                        ((cid & 0xFFFF) << 16) | 1, k)
+        time.sleep(0.5)
+        return True
+    # custom/painted combo: click, OCR popup, click the target row
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    winutil.user32.SetCursorPos(cx, cy)
+    time.sleep(0.2)
+    winutil.real_click_screen(cx, cy)
+    time.sleep(1.0)
+    from harness import export_util
+    popup = None
+    for _ in range(15):
+        popup = export_util.wait_popup(session.pid, timeout_s=0.5)
+        if popup:
+            break
+    print(f"{LOG} threshold popup={popup}")
+    if not popup:
+        return False
+    pr, ph = popup[2], popup[3]
+    time.sleep(0.6)
+    cw, ch, bgra = winutil.capture_window(ph)
+    img = np.frombuffer(bgra, np.uint8).reshape(ch, cw, 4)[:, :, :3]
+    words = mdu.ocr_words_img(img, scale=3)
+    print(f"{LOG} popup words={[(t, x, y) for t, x, y, ww, wh in words]}")
+    for t, x, y, ww, wh in words:
+        if t.strip().rstrip("%") == target:
+            winutil.real_click_screen(pr[0] + x + ww // 2,
+                                      pr[1] + y + wh // 2)
+            print(f"{LOG} clicked {t!r}")
+            time.sleep(0.8)
+            return True
+    print(f"{LOG} target {target} not in popup")
+    return False
 
 
 def show_values(tag, dlg):
@@ -173,7 +242,7 @@ def show_values(tag, dlg):
         low = txt.lower()
         if ("activation" in low or "threshold" in low
                 or "fan speed" in low or "external" in low
-                or "bridges" in low):
+                or "bridges" in low or "%" in low):
             print(f"{LOG} {tag} y={y} {txt!r}")
 
 
@@ -196,18 +265,26 @@ def main() -> int:
             return 1
         click_advanced_right(session, dlg)
         click_cooling_tab(session, dlg)
-        show_values("before", dlg)
-        ok1 = set_field(
-            session, dlg,
-            lambda t: "threshold" in t and "%" in t
-            and "fan speed" not in t and "layer" not in t, "10")
         wheel_dialog(dlg, 3, -120)
         show_values("scrolled", dlg)
-        ok2 = set_field(
-            session, dlg,
-            lambda t: "fan speed" in t and "%" in t
-            and ("external" in t or "bridges" in t), "80")
-        print(f"{LOG} set ok: threshold={ok1} speed={ok2}")
+        dump_area(dlg, "area")
+        # threshold row: value row with 50%
+        thr_y = None
+        for y, txt in rows_of(capture_words(dlg)):
+            low = txt.lower()
+            if "threshold" in low and "%" in low:
+                thr_y = y
+                break
+        spd_y = None
+        for y, txt in rows_of(capture_words(dlg)):
+            low = txt.lower()
+            if "%" in low and "100" in low:
+                spd_y = y
+                break
+        print(f"{LOG} thr_y={thr_y} spd_y={spd_y}")
+        ok1 = set_threshold_combo(session, dlg, thr_y, "10") if thr_y else False
+        ok2 = set_edit_near(dlg, spd_y, 80) if spd_y else False
+        print(f"{LOG} set ok: thr={ok1} spd={ok2}")
         show_values("after", dlg)
         winutil.close_window(dlg)
         time.sleep(1.5)
@@ -215,9 +292,11 @@ def main() -> int:
         print(f"{LOG} reopen=0x{dlg2:x}" if dlg2 else f"{LOG} reopen failed")
         if dlg2:
             click_cooling_tab(session, dlg2)
-            texts = " ".join(t for _y, t in rows_of(capture_words(dlg2))).lower()
+            texts = " ".join(t for _y, t in
+                             rows_of(capture_words(dlg2))).lower()
             if "activation" not in texts:
                 click_advanced_right(session, dlg2)
+            wheel_dialog(dlg2, 3, -120)
             show_values("reopen", dlg2)
             winutil.close_window(dlg2)
             time.sleep(1.0)
