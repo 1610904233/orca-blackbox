@@ -239,7 +239,14 @@ def collect_combo(args, results, g1):
             f"speed_ok={ui.get('speed_ok')})" if ui_ok else f"FAIL ({ui})")
         if not ui_ok:
             return None
-        pp.ensure_advanced(session, want=True)
+        # The dialog's Advanced switch is shared with the Process panel:
+        # after closing it the Speed tab is already present. Calling
+        # ensure_advanced unconditionally here misreads the just-redrawn
+        # switch and turns Advanced OFF (Speed tab disappears), so only
+        # use it as a fallback when the tab is really missing.
+        if pp.tab_button(session, "Speed") is None:
+            print(f"{LOG} Speed tab missing; ensure_advanced fallback")
+            pp.ensure_advanced(session, want=True)
         ok_tab = False
         for _attempt in range(3):
             ok_tab = pp.click_tab(session, "Speed", "first layer")
