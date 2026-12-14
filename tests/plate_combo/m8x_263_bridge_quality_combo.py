@@ -359,7 +359,6 @@ def main() -> int:
         # (every bridge needs support); the combo later sets 30 so bridges
         # <=30mm stop needing support. This isolates the threshold.
         pp.click_tab(session, "Support", "support")
-        print(f"{LOG} advanced={ensure_advanced_on(session)}")
         time.sleep(2.0)
         st_support0, _ = toggle_checkbox(
             session, lambda t: "enable support" in t)
@@ -422,7 +421,6 @@ def main() -> int:
         # max_bridge_length is a SUPPORT-category setting (0 = every bridge
         # needs support; 30 = bridges <=30mm need none).
         pp.click_tab(session, "Support", "support")
-        print(f"{LOG} support advanced={ensure_advanced_on(session)}")
         time.sleep(2.0)
         # 'Max bridge length' is only rendered when support is enabled
         # (probe 12-14: Support scan 11 after checking Enable support).
