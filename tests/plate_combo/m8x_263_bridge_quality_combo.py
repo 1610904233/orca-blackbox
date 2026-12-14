@@ -242,10 +242,10 @@ def find_row(session, matcher, max_down=36, stop_matcher=None):
     return None, None, ""
 
 
-def set_row_float(session, matcher, value):
+def set_row_float(session, matcher, value, max_down=36):
     from harness import mix_dialog_util as mdu
     from harness import process_panel as pp
-    rect, y_row, txt = find_row(session, matcher)
+    rect, y_row, txt = find_row(session, matcher, max_down=max_down)
     print(f"{LOG} float row {txt!r} rect={rect} y={y_row}")
     if not y_row:
         return False, None, None
@@ -361,7 +361,7 @@ def main() -> int:
         pp.click_tab(session, "Strength", "loops")
         time.sleep(2.0)
         ok_ba, old_ba, new_ba = set_row_float(
-            session, lambda t: "external bridge infill direction" in t, "0")
+            session, lambda t: "external bridge infill" in t, "0")
         print(f"{LOG} bridge angle: {old_ba!r} -> {new_ba!r} ok={ok_ba}")
         time.sleep(1.5)
         # max_bridge_length is a SUPPORT-category setting (0 = every bridge
@@ -369,7 +369,7 @@ def main() -> int:
         pp.click_tab(session, "Support", "support")
         time.sleep(2.0)
         ok_ml, old_ml, new_ml = set_row_float(
-            session, lambda t: "max bridge length" in t, "30")
+            session, lambda t: "max bridge length" in t, "30", max_down=52)
         print(f"{LOG} max bridge length: {old_ml!r} -> {new_ml!r} ok={ok_ml}")
         time.sleep(2.0)
         results["5 项搭桥参数写入"] = (
