@@ -71,6 +71,12 @@ def main() -> int:
         print(f"{LOG} strength={pp.click_tab(session, 'Strength', 'loops')}")
         time.sleep(2.0)
         scan_tab(session, "Strength")
+        hit = pp.tab_button(session, "Others")
+        print(f"{LOG} others_tab={hit}")
+        if hit:
+            pp.real_click(hit[0])
+            time.sleep(2.0)
+            scan_tab(session, "Others")
     finally:
         session.close()
         print(f"{LOG} app closed")
