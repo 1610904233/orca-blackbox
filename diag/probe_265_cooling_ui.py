@@ -93,11 +93,9 @@ def rows_of(words):
 def click_cooling_tab(session, dlg):
     from harness import winutil
     words = capture_words(dlg)
-    r = winutil.window_rect(dlg)
     for w, x, y, ww, hh in words:
         if w.strip().lower() == "cooling":
-            sx = r[0] + x + ww // 2
-            sy = r[1] + y + hh // 2
+            sx, sy = winutil.client_to_screen(dlg, x + ww // 2, y + hh // 2)
             print(f"{LOG} click Cooling tab @({sx},{sy})")
             winutil.real_click_screen(sx, sy)
             time.sleep(1.5)
@@ -110,7 +108,7 @@ def set_field(session, dlg, row_key, value):
     from harness import winutil
     words = capture_words(dlg)
     rows = rows_of(words)
-    r = winutil.window_rect(dlg)
+    ox, oy = winutil.client_to_screen(dlg, 0, 0)
     target_y = None
     for y, txt in rows:
         low = txt.lower()
@@ -124,7 +122,7 @@ def set_field(session, dlg, row_key, value):
     edits = dialog_edits(dlg)
     best = None
     for er, eh in edits:
-        cy = (er[1] + er[3]) // 2 - r[1]
+        cy = (er[1] + er[3]) // 2 - oy
         if abs(cy - target_y) <= 16:
             if best is None or er[0] < best[0][0]:
                 best = (er, eh)
