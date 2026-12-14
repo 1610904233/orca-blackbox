@@ -9,10 +9,13 @@
 #       翘边区域自动降速，普通表面风扇和 F 不变。
 #
 # 实测口径（12-14）：
-#   - 风扇三键是 Filament 设置，2.5.0 的 UI 入口在现有 harness 下未定位到，
-#     改为启动前修改 datadir/system/Snapmaker/filament/ 的
-#     'Generic PLA @U1 0.4 nozzle.json'（覆盖三个键）；
+#   - 4 个参数全部通过 UI 设置：耗材槽位 "..." > Edit 打开
+#     Material settings > Advanced > Cooling，
+#     overhang_fan_threshold 组合框选 10%
+#     （0/10/25/50/75/95），Overhangs and external bridges fan speed
+#     填 80（Edit 需真实焦点 + kill-focus 提交），
 #     slowdown_for_curled_perimeters 在 Speed 页签勾选；
+#     enable_overhang_bridge_fan 默认即 1（基线 echo 已回读）。
 #   - 默认 fan_min_speed=fan_max_speed=100% 且 fan_speedup_overhangs=1，
 #     overhang_fan_speed=80 不改变实际风扇：悬垂墙 M106=S178（100%），
 #     基线/组合一致；用户 2.4.2 参照切片同样 S178（1103 段）；
@@ -22,9 +25,7 @@
 #     F600 段增加≥10%。
 #
 # 录像: artifacts/shots/m8x_265_overhang_fan_curl_combo/m8x_265_overhang_fan_curl_combo_run.mp4
-import json
 import math
-import os
 import re
 import sys
 import time
@@ -87,51 +88,6 @@ def parse_gcode(txt):
                         oh_fan[fan_s] += 1
         x, y = nx, ny
     return echo, f_by_type, oh_fan, fan_hist
-
-
-def edit_filament_preset(datadir):
-    p = (Path(datadir) / "system" / "Snapmaker" / "filament"
-         / "Generic PLA @U1 0.4 nozzle.json")
-    if not p.exists():
-        # fallback: locate by name
-        cands = list((Path(datadir) / "system").rglob(
-            "Generic PLA @U1 0.4 nozzle.json"))
-        if not cands:
-            return False
-        p = cands[0]
-    data = json.loads(p.read_text(encoding="utf-8"))
-    data["enable_overhang_bridge_fan"] = ["1"]
-    data["overhang_fan_threshold"] = ["10%"]
-    data["overhang_fan_speed"] = ["80"]
-    p.write_text(json.dumps(data, indent=4), encoding="utf-8")
-    print(f"{LOG} patched filament preset {p}")
-    return True
-
-
-def boot_custom(args, edit_preset=False):
-    """boot_session clone that can edit the seeded system filament preset
-    between seed_profile and launch."""
-    from harness import launcher, profile, shot_archive, winutil
-    from m3_common import ensure_gl_ready
-    datadir = Path(args.datadir)
-    profile.seed_profile(datadir, fresh=True)
-    if edit_preset:
-        edit_filament_preset(datadir)
-    session = launcher.launch(exe=args.exe, datadir=datadir, model=None,
-                              dismiss_wizard=True)
-    interval = float(os.environ.get("ORCA_BB_SHOT_INTERVAL", "3.0") or 3.0)
-    arch = shot_archive.start_archiver(session, Path(sys.argv[0]).stem,
-                                       interval=interval)
-    shot_archive.hook_stdout_tee(arch)
-    time.sleep(12.0)
-    try:
-        winutil.user32.ShowWindow(session.hwnd, 3)
-        time.sleep(1.0)
-    except Exception:
-        pass
-    ensure_gl_ready(session)
-    winutil.demote_window(session.hwnd)
-    return session
 
 
 def add_model(session, results=None):
@@ -268,11 +224,20 @@ def collect_combo(args, results, g1):
     import m7_common as m7
     from harness import process_panel as pp
     from m2_slice_chain import wait_slicing_done
-    from m3_common import export_and_check, slice_and_wait
-    session = boot_custom(args, edit_preset=True)
+    from m3_common import boot_session, export_and_check, slice_and_wait
+    import material_settings_util as msu
+    session = boot_session(args, model=None)
     try:
         m7.ensure_maximized(session)
         if not add_model(session):
+            return None
+        ui = msu.configure_cooling(session, threshold="10", speed="80",
+                                   keep_open_s=3.0)
+        ui_ok = bool(ui.get("threshold_ok") and ui.get("speed_ok"))
+        results["耗材 Cooling 参数 UI 设置（Advanced）"] = (
+            f"PASS (threshold_ok={ui.get('threshold_ok')}, "
+            f"speed_ok={ui.get('speed_ok')})" if ui_ok else f"FAIL ({ui})")
+        if not ui_ok:
             return None
         pp.ensure_advanced(session, want=True)
         ok_tab = False
