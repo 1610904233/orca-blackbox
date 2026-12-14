@@ -34,7 +34,8 @@ def main() -> int:
         if not vp:
             cands = [(r, h) for t, c, r, h, lx, ly in pp.kids(session)
                      if c == "wxWindowNR" and t.strip() == "panel"
-                     and (r[2] - r[0]) >= 300 and (r[3] - r[1]) >= 50]
+                     and 380 <= (r[2] - r[0]) <= 440
+                     and (r[3] - r[1]) >= 50 and lx < 430]
             vp = max(cands, key=lambda rh: rh[0][3] - rh[0][1]) if cands else None
             print(f"{LOG} fallback viewport={vp}")
         pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
@@ -59,7 +60,8 @@ def main() -> int:
             if not vp:
                 cands = [(r, h) for t, c, r, h, lx, ly in pp.kids(session)
                          if c == "wxWindowNR" and t.strip() == "panel"
-                         and (r[2] - r[0]) >= 300 and (r[3] - r[1]) >= 50]
+                         and 380 <= (r[2] - r[0]) <= 440
+                         and (r[3] - r[1]) >= 50 and lx < 430]
                 vp = (max(cands, key=lambda rh: rh[0][3] - rh[0][1])
                       if cands else None)
             if not vp:
