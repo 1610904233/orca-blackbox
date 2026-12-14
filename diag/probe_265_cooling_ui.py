@@ -95,7 +95,8 @@ def click_advanced_toggle(session, dlg):
     words = capture_words(dlg)
     for w, x, y, ww, hh in words:
         if w.strip().lower() == "advanced" and y < 50:
-            sx, sy = winutil.client_to_screen(dlg, x - 20, y + hh // 2)
+            sx, sy = winutil.client_to_screen(dlg, x + ww + 20,
+                                              y + hh // 2)
             print(f"{LOG} click Advanced toggle @({sx},{sy})")
             winutil.real_click_screen(sx, sy)
             time.sleep(1.2)
