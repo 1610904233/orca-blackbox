@@ -28,9 +28,15 @@ def main() -> int:
     try:
         m7.ensure_maximized(session)
         print(f"{LOG} advanced={pp.ensure_advanced(session, want=True)}")
-        print(f"{LOG} speed_tab={pp.click_tab(session, 'Speed', 'speed')}")
+        print(f"{LOG} speed_tab={pp.click_tab(session, 'Speed', 'first layer')}")
         time.sleep(2.0)
         vp = pp.options_viewport(session)
+        if not vp:
+            cands = [(r, h) for t, c, r, h, lx, ly in pp.kids(session)
+                     if c == "wxWindowNR" and t.strip() == "panel"
+                     and (r[2] - r[0]) >= 300 and (r[3] - r[1]) >= 50]
+            vp = max(cands, key=lambda rh: rh[0][3] - rh[0][1]) if cands else None
+            print(f"{LOG} fallback viewport={vp}")
         pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
         time.sleep(0.8)
         last = ""
@@ -50,6 +56,12 @@ def main() -> int:
                 if "overhang" in txt.lower():
                     print(f"{LOG} ROW scan[{i}] {txt!r}")
             vp = pp.options_viewport(session)
+            if not vp:
+                cands = [(r, h) for t, c, r, h, lx, ly in pp.kids(session)
+                         if c == "wxWindowNR" and t.strip() == "panel"
+                         and (r[2] - r[0]) >= 300 and (r[3] - r[1]) >= 50]
+                vp = (max(cands, key=lambda rh: rh[0][3] - rh[0][1])
+                      if cands else None)
             if not vp:
                 break
             f = pp.frect(session)
