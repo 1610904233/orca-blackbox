@@ -90,6 +90,20 @@ def rows_of(words):
     return out
 
 
+def click_advanced_toggle(session, dlg):
+    from harness import winutil
+    words = capture_words(dlg)
+    for w, x, y, ww, hh in words:
+        if w.strip().lower() == "advanced" and y < 50:
+            sx, sy = winutil.client_to_screen(dlg, x - 20, y + hh // 2)
+            print(f"{LOG} click Advanced toggle @({sx},{sy})")
+            winutil.real_click_screen(sx, sy)
+            time.sleep(1.2)
+            return True
+    print(f"{LOG} Advanced toggle not found")
+    return False
+
+
 def click_cooling_tab(session, dlg):
     from harness import winutil
     words = capture_words(dlg)
@@ -166,6 +180,7 @@ def main() -> int:
         print(f"{LOG} dlg=0x{dlg:x}" if dlg else f"{LOG} no dialog")
         if not dlg:
             return 1
+        click_advanced_toggle(session, dlg)
         click_cooling_tab(session, dlg)
         words = capture_words(dlg)
         for y, txt in rows_of(words):
@@ -188,6 +203,7 @@ def main() -> int:
         dlg2 = open_dialog(session)
         print(f"{LOG} reopen dlg=0x{dlg2:x}" if dlg2 else f"{LOG} reopen failed")
         if dlg2:
+            click_advanced_toggle(session, dlg2)
             click_cooling_tab(session, dlg2)
             for label, key in (("threshold", ("overhang", "activation", "threshold")),
                                ("speed", ("external", "bridges", "fan", "speed"))):
