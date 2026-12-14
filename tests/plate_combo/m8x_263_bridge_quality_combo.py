@@ -20,9 +20,9 @@
 #     （实测锚在下一层内墙/稀疏/实心，距离 0.01~0.55mm）；
 #   - 厚桥效应：桥接 E/mm 0.0307→0.0512（1.67）；
 #   - 组合开支撑后 support 0→164527.8（249 层）；基准最长桥段 51.71mm>30。
-#   - max_bridge_length 在 Support 页签（Support 类），且只在 Enable support
-#     打开后渲染；0=所有桥都需支撑，30=≤30mm 桥免支撑。组合阶段打开支撑
-#     以观察“>30mm 触发支撑”（默认预设关闭，属必要前置）。
+#   - 飞书前置为“已开启支撑”：基线 = 支撑开 + max_bridge_length 默认 0
+#     （所有桥都需支撑）；组合 = 支撑开 + max=30（≤30mm 免支撑）。
+#     max_bridge_length 在 Support 页签，且只在 Enable support 打开后渲染。
 #   - 30mm 阈值 = 模型含 >30mm 桥段 + 组合 support 长度 > 基线。
 #
 # 录像: artifacts/shots/m8x_263_bridge_quality_combo/m8x_263_bridge_quality_combo_run.mp4
@@ -334,6 +334,20 @@ def main() -> int:
         if not results["添加实用模型 欧特克FDM测试"].startswith("PASS"):
             return m7.m7_verdict(results)
 
+        # Feishu precondition now says support is already ON. The baseline
+        # is therefore support-on with the default max_bridge_length=0
+        # (every bridge needs support); the combo later sets 30 so bridges
+        # <=30mm stop needing support. This isolates the threshold.
+        pp.ensure_advanced(session, want=True)
+        pp.click_tab(session, "Support", "support")
+        time.sleep(2.0)
+        st_support0, _ = toggle_checkbox(
+            session, lambda t: "enable support" in t)
+        print(f"{LOG} baseline enable support={st_support0}")
+        time.sleep(2.0)
+        results["前置：开启支撑"] = (
+            "PASS" if st_support0 else "FAIL (enable support checkbox)")
+
         sliced0 = slice_and_wait(session, model_arrived=True, timeout_s=300)
         ok0, _b0 = export_and_check(session, g0, timeout_s=120)
         txt0 = g0.read_text(errors="replace") if ok0 else ""
@@ -476,7 +490,11 @@ def main() -> int:
         results["超30mm跨度触发支撑（组合 support>0）"] = (
             f"PASS (support {sup0:.1f}->{sup1:.1f}, layers "
             f"{len(supl0)}->{len(supl1)})"
-            if sup1 > 0 and sup1 > sup0 else
+            if sup1 > 0 else
+            f"FAIL (support {sup0:.1f}->{sup1:.1f})")
+        results["30mm 阈值：组合支撑少于基准（短桥免支撑）"] = (
+            f"PASS (support {sup0:.1f}->{sup1:.1f})"
+            if sup0 > 0 and sup1 < sup0 else
             f"FAIL (support {sup0:.1f}->{sup1:.1f})")
         print(f"{LOG} support delta {sup0:.1f}->{sup1:.1f}, "
               f"longest {f0.get('longest')}->{f1.get('longest')}")
