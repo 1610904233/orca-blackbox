@@ -255,6 +255,26 @@ def find_row(session, matcher, max_down=36, stop_matcher=None):
     return None, None, ""
 
 
+def ensure_advanced_on(session):
+    """The baseline support-on slice resets Advanced to OFF; the Quality/
+    Strength/Support pages then hide the advanced groups and the scan has
+    nothing to scroll. Re-assert it after every tab switch, with a direct
+    switch click fallback."""
+    from harness import process_panel as pp
+    for _ in range(3):
+        st = pp.advanced_on(session)
+        if st and st[1] > st[0]:
+            return True
+        sw = pp.advanced_switch(session)
+        if sw:
+            pp.real_click(sw[0])
+        else:
+            pp.ensure_advanced(session, want=True)
+        time.sleep(2.0)
+    st = pp.advanced_on(session)
+    return bool(st and st[1] > st[0])
+
+
 def set_row_float(session, matcher, value, max_down=36):
     from harness import mix_dialog_util as mdu
     from harness import process_panel as pp
@@ -338,8 +358,8 @@ def main() -> int:
         # is therefore support-on with the default max_bridge_length=0
         # (every bridge needs support); the combo later sets 30 so bridges
         # <=30mm stop needing support. This isolates the threshold.
-        pp.ensure_advanced(session, want=True)
         pp.click_tab(session, "Support", "support")
+        print(f"{LOG} advanced={ensure_advanced_on(session)}")
         time.sleep(2.0)
         st_support0, _ = toggle_checkbox(
             session, lambda t: "enable support" in t)
@@ -365,8 +385,8 @@ def main() -> int:
 
         print(f"{LOG} switch prepare={c238.switch_to_prepare(session)}")
         time.sleep(2.0)
-        pp.ensure_advanced(session, want=True)
         tab = pp.click_tab(session, "Quality", "height")
+        print(f"{LOG} quality advanced={ensure_advanced_on(session)}")
         results["Quality 参数页"] = "PASS" if tab else "FAIL"
         if not tab:
             return m7.m7_verdict(results)
@@ -386,6 +406,7 @@ def main() -> int:
         # bridge_angle lives in Strength > Advanced, labelled
         # 'External bridge infill direction' (0 = auto-computed angle).
         pp.click_tab(session, "Strength", "loops")
+        print(f"{LOG} strength advanced={ensure_advanced_on(session)}")
         time.sleep(2.0)
         ok_ba, old_ba, new_ba = set_row_float(
             session, lambda t: "external bridge infill" in t, "0")
@@ -394,6 +415,7 @@ def main() -> int:
         # max_bridge_length is a SUPPORT-category setting (0 = every bridge
         # needs support; 30 = bridges <=30mm need none).
         pp.click_tab(session, "Support", "support")
+        print(f"{LOG} support advanced={ensure_advanced_on(session)}")
         time.sleep(2.0)
         # 'Max bridge length' is only rendered when support is enabled
         # (probe 12-14: Support scan 11 after checking Enable support).
