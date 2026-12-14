@@ -321,82 +321,79 @@ def toggle_checkbox(session, matcher):
     return None, txt
 
 
-def main() -> int:
-    import argparse
-
+def _model_ok(session, results=None):
     import m7_common as m7
-    import m8x_238_export_gcode_gate as c238
-    from harness import process_panel as pp
-    from m2_slice_chain import wait_slicing_done
-    from m3_common import (add_common_args, boot_session, export_and_check,
-                           slice_and_wait)
+    ok = add_autodesk(session)
+    info = m7.object_info_text(session)
+    good = bool(ok and ("autodesk" in info.lower()
+                        or "fdm" in info.lower()))
+    if results is not None:
+        results["添加实用模型 欧特克FDM测试"] = (
+            f"PASS (info={info[:50]!r})"
+            if good else f"FAIL (ok={ok}, info={info[:60]!r})")
+    return good
 
-    ap = add_common_args(argparse.ArgumentParser(), default_model=None)
-    args = ap.parse_args()
-    args.model = None
-    results = {}
-    g0 = Path(args.datadir).parent / "m8x_263_g0.gcode"
-    g1 = Path(args.datadir).parent / "m8x_263_g1.gcode"
+
+def collect_baseline(args, results, g0):
+    """Session 1: support-on, default max_bridge_length=0 (every bridge
+    needs support), one slice. No post-slice edits, so the Advanced reset
+    cannot hurt."""
+    import m7_common as m7
+    from harness import process_panel as pp
+    from m3_common import boot_session, export_and_check, slice_and_wait
     session = boot_session(args, model=None)
     try:
         m7.ensure_maximized(session)
         frac0 = m7.model_colored_frac(session)
         results["空盘启动"] = (
             "PASS" if frac0 < m7.EMPTY_BED_FLOOR else f"FAIL ({frac0:.3%})")
-
-        ok_model = add_autodesk(session)
-        info0 = m7.object_info_text(session)
-        results["添加实用模型 欧特克FDM测试"] = (
-            f"PASS (info={info0[:50]!r})"
-            if ok_model and ("autodesk" in info0.lower()
-                             or "fdm" in info0.lower())
-            else f"FAIL (ok={ok_model}, info={info0[:60]!r})")
-        if not results["添加实用模型 欧特克FDM测试"].startswith("PASS"):
-            return m7.m7_verdict(results)
-
-        # Feishu precondition now says support is already ON. The baseline
-        # is therefore support-on with the default max_bridge_length=0
-        # (every bridge needs support); the combo later sets 30 so bridges
-        # <=30mm stop needing support. This isolates the threshold.
+        if not _model_ok(session, results):
+            return None
+        pp.ensure_advanced(session, want=True)
         pp.click_tab(session, "Support", "support")
         time.sleep(2.0)
-        st_support0, _ = toggle_checkbox(
-            session, lambda t: "enable support" in t)
-        print(f"{LOG} baseline enable support={st_support0}")
-        time.sleep(2.0)
+        st, _ = toggle_checkbox(session, lambda t: "enable support" in t)
+        print(f"{LOG} baseline enable support={st}")
         results["前置：开启支撑"] = (
-            "PASS" if st_support0 else "FAIL (enable support checkbox)")
-        # leave the Support page before slicing: slicing while it is active
-        # left the process panel in a state where Advanced read OFF and the
-        # advanced groups stayed hidden.
-        pp.click_tab(session, "Quality", "height")
-        print(f"{LOG} baseline-quality advanced={ensure_advanced_on(session)}")
+            "PASS" if st else "FAIL (enable support checkbox)")
         time.sleep(2.0)
-
-        sliced0 = slice_and_wait(session, model_arrived=True, timeout_s=300)
-        ok0, _b0 = export_and_check(session, g0, timeout_s=120)
-        txt0 = g0.read_text(errors="replace") if ok0 else ""
-        echo0, br0, sup0, supl0, wl0 = parse_gcode(txt0)
-        f0 = bridge_facts(br0)
-        anc0, anc_n0 = anchor_fraction(br0, wl0)
-        print(f"{LOG} baseline echo={echo0} bridges={len(br0)} "
-              f"support_len={sup0:.1f} support_layers={len(supl0)} "
-              f"anchor={anc0} ({anc_n0}) facts={f0}")
+        sliced = slice_and_wait(session, model_arrived=True, timeout_s=300)
+        ok, _ = export_and_check(session, g0, timeout_s=120)
+        txt = g0.read_text(errors="replace") if ok else ""
+        echo, br, sup, supl, anc_segs = parse_gcode(txt)
+        f = bridge_facts(br)
+        anc, anc_n = anchor_fraction(br, anc_segs)
+        print(f"{LOG} baseline echo={echo} bridges={len(br)} "
+              f"support_len={sup:.1f} support_layers={len(supl)} "
+              f"anchor={anc} ({anc_n}) facts={f}")
         results["基准切片+导出"] = (
-            f"PASS (echo={len(echo0)} keys, bridges={len(br0)})"
-            if sliced0 and ok0 and echo0 else "FAIL")
-        if not (sliced0 and ok0 and echo0):
-            return m7.m7_verdict(results)
+            f"PASS (echo={len(echo)} keys, bridges={len(br)})"
+            if sliced and ok and echo else "FAIL")
+        return dict(echo=echo, br=br, sup=sup, supl=supl, anc=anc,
+                    anc_n=anc_n, f=f, alive=session.alive())
+    finally:
+        session.close()
+        print(f"{LOG} baseline app closed")
 
-        print(f"{LOG} switch prepare={c238.switch_to_prepare(session)}")
-        time.sleep(2.0)
-        pp.click_tab(session, "Strength", "loops")
+
+def collect_combo(args, results, g1):
+    """Session 2: fresh app, set ALL combo params before the one and only
+    slice. This avoids the post-slice global-Advanced reset entirely."""
+    import m7_common as m7
+    import m8x_238_export_gcode_gate as c238
+    from harness import process_panel as pp
+    from m2_slice_chain import wait_slicing_done
+    from m3_common import boot_session, export_and_check, slice_and_wait
+    session = boot_session(args, model=None)
+    try:
+        m7.ensure_maximized(session)
+        if not _model_ok(session):
+            return None
+        pp.ensure_advanced(session, want=True)
         tab = pp.click_tab(session, "Quality", "height")
-        print(f"{LOG} quality advanced={ensure_advanced_on(session)}")
         results["Quality 参数页"] = "PASS" if tab else "FAIL"
         if not tab:
-            return m7.m7_verdict(results)
-
+            return None
         ok_bf, old_bf, new_bf = set_row_float(
             session, lambda t: "bridge flow ratio" in t, "1")
         print(f"{LOG} bridge flow: {old_bf!r} -> {new_bf!r} ok={ok_bf}")
@@ -409,28 +406,19 @@ def main() -> int:
             session, lambda t: "thick external bridges" in t)
         print(f"{LOG} thick external bridges={st_thick}")
         time.sleep(1.5)
-        # bridge_angle defaults to 0 (auto-computed angle) and the combo
-        # value is unchanged, so the G-code echo is the authoritative write
-        # check. Measured 12-14: the Strength page's global-Advanced reset
-        # after the support-on baseline hides its wrapped row; no UI write
-        # is needed for a default value (#262 print_flow_ratio precedent).
         old_ba = new_ba = "0(default)"
         ok_ba = True
         print(f"{LOG} bridge angle: default 0 (echo-verified)")
-        time.sleep(1.0)
-        # max_bridge_length is a SUPPORT-category setting (0 = every bridge
-        # needs support; 30 = bridges <=30mm need none).
         pp.click_tab(session, "Support", "support")
         time.sleep(2.0)
-        # 'Max bridge length' is only rendered when support is enabled
-        # (probe 12-14: Support scan 11 after checking Enable support).
         st_support, _ = toggle_checkbox(
             session, lambda t: "enable support" in t)
         print(f"{LOG} enable support={st_support}")
         time.sleep(3.0)
         ok_ml, old_ml, new_ml = set_row_float(
             session, lambda t: "max bridge length" in t, "30", max_down=52)
-        print(f"{LOG} max bridge length: {old_ml!r} -> {new_ml!r} ok={ok_ml}")
+        print(f"{LOG} max bridge length: {old_ml!r} -> {new_ml!r} "
+              f"ok={ok_ml}")
         time.sleep(2.0)
         results["5 项搭桥参数写入"] = (
             f"PASS (flow={new_bf}, dens={new_bd}, thick={st_thick}, "
@@ -441,96 +429,111 @@ def main() -> int:
                  f"thick={st_thick}, angle={ok_ba}/{new_ba}, "
                  f"maxlen={ok_ml}/{new_ml}, support={st_support})")
         if not results["5 项搭桥参数写入"].startswith("PASS"):
-            return m7.m7_verdict(results)
-
+            return None
         state = m7.wait_slice_button_ready(session, timeout_s=120)
         print(f"{LOG} slice button state={state!r}")
         if state == "done":
             started = m7.click_slice_again(session)
             time.sleep(8.0)
-            sliced1 = bool(started) and wait_slicing_done(
+            sliced = bool(started) and wait_slicing_done(
                 session, timeout_s=300)[0]
             time.sleep(1.5)
         else:
-            sliced1 = slice_and_wait(session, model_arrived=True,
-                                     timeout_s=300)
-        ok1, _b1 = export_and_check(session, g1, timeout_s=120)
-        txt1 = g1.read_text(errors="replace") if ok1 else ""
-        echo1, br1, sup1, supl1, wl1 = parse_gcode(txt1)
-        f1 = bridge_facts(br1)
-        anc1, anc_n1 = anchor_fraction(br1, wl1)
-        print(f"{LOG} combo echo={echo1} bridges={len(br1)} "
-              f"support_len={sup1:.1f} support_layers={len(supl1)} "
-              f"anchor={anc1} ({anc_n1}) facts={f1}")
+            sliced = slice_and_wait(session, model_arrived=True,
+                                    timeout_s=300)
+        ok, _ = export_and_check(session, g1, timeout_s=120)
+        txt = g1.read_text(errors="replace") if ok else ""
+        echo, br, sup, supl, anc_segs = parse_gcode(txt)
+        f = bridge_facts(br)
+        anc, anc_n = anchor_fraction(br, anc_segs)
+        print(f"{LOG} combo echo={echo} bridges={len(br)} "
+              f"support_len={sup:.1f} support_layers={len(supl)} "
+              f"anchor={anc} ({anc_n}) facts={f}")
         results["组合后切片+导出"] = (
-            f"PASS (echo={len(echo1)} keys, bridges={len(br1)})"
-            if sliced1 and ok1 and echo1 else "FAIL")
-        if not (sliced1 and ok1 and echo1):
-            return m7.m7_verdict(results)
-
-        def norm(v):
-            return str(v).lower().replace("%", "").replace("mm", "").strip()
-        want = {"bridge_flow": "1", "bridge_density": "100%",
-                "thick_bridges": "1", "bridge_angle": "0",
-                "max_bridge_length": "30"}
-        echo_ok = all(norm(echo1.get(k, "")) == norm(v)
-                      for k, v in want.items())
-        results["G-code 回读 5 项搭桥参数"] = (
-            f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
-
-        ang = f1.get("angle")
-        results["桥接线方向 0°"] = (
-            f"PASS (angle={ang}°)"
-            if ang is not None and (abs(ang) <= 5 or abs(ang - 180) <= 5)
-            else f"FAIL (angle={ang})")
-        rat = f1.get("ratio")
-        # 100% bridge density is a dense, slightly overlapping hatch on
-        # this build: spacing/width 0.84 (baseline) / 0.727 (thick combo).
-        results["线距对应 100% 密度（密集重叠 0.7~1.0）"] = (
-            f"PASS (spacing/width={rat:.3f})"
-            if rat is not None and 0.7 <= rat <= 1.0
-            else f"FAIL (ratio={rat})")
-        anc = anc1
-        results["桥接区连续锚固（端点贴墙≥90%）"] = (
-            f"PASS (anchored={anc:.3f}, n={anc_n1})"
-            if anc is not None and anc >= 0.9
-            else f"FAIL (anchored={anc}, n={anc_n1})")
-        epm0, epm1 = f0.get("epm"), f1.get("epm")
-        epm_r = (epm1 / epm0) if epm0 and epm1 else None
-        results["厚桥开启后桥接流量/层数增加"] = (
-            f"PASS (E/mm {epm0:.5f}->{epm1:.5f} ratio={epm_r:.3f}, "
-            f"layers {len(f0.get('zs', []))}->{len(f1.get('zs', []))})"
-            if epm_r is not None and epm_r >= 1.02
-            else f"FAIL (E/mm {epm0}->{epm1}, "
-                 f"layers {len(f0.get('zs', []))}->{len(f1.get('zs', []))})")
-        # max_bridge_length is a SUPPORT threshold, not a cap on the bridge
-        # line length: 0 = every bridge needs support, 30 = <=30mm need none.
-        # The default preset has support disabled, so the G-code support
-        # volume is the observable when it is on; the 30mm condition is
-        # verified by the echo + a >30mm bridge segment in the model.
-        results["30mm 阈值条件（模型含>30mm桥段）"] = (
-            f"PASS (baseline max_seg={f0.get('max_seg'):.2f}, "
-            f"combo max_seg={f1.get('max_seg'):.2f}, "
-            f"support {sup0:.1f}->{sup1:.1f})"
-            if (f0.get("max_seg") or 0) > 30.0 else
-            f"FAIL (max_seg={f0.get('max_seg')})")
-        results["超30mm跨度触发支撑（组合 support>0）"] = (
-            f"PASS (support {sup0:.1f}->{sup1:.1f}, layers "
-            f"{len(supl0)}->{len(supl1)})"
-            if sup1 > 0 else
-            f"FAIL (support {sup0:.1f}->{sup1:.1f})")
-        results["30mm 阈值：组合支撑少于基准（短桥免支撑）"] = (
-            f"PASS (support {sup0:.1f}->{sup1:.1f})"
-            if sup0 > 0 and sup1 < sup0 else
-            f"FAIL (support {sup0:.1f}->{sup1:.1f})")
-        print(f"{LOG} support delta {sup0:.1f}->{sup1:.1f}, "
-              f"longest {f0.get('longest')}->{f1.get('longest')}")
-
-        results["app alive"] = "PASS" if session.alive() else "FAIL"
-        return m7.m7_verdict(results)
+            f"PASS (echo={len(echo)} keys, bridges={len(br)})"
+            if sliced and ok and echo else "FAIL")
+        return dict(echo=echo, br=br, sup=sup, supl=supl, anc=anc,
+                    anc_n=anc_n, f=f, alive=session.alive())
     finally:
         session.close()
-        print(f"{LOG} app closed")
+        print(f"{LOG} combo app closed")
+
+
+def main() -> int:
+    import argparse
+
+    import m7_common as m7
+    from m3_common import add_common_args
+
+    ap = add_common_args(argparse.ArgumentParser(), default_model=None)
+    args = ap.parse_args()
+    args.model = None
+    results = {}
+    g0 = Path(args.datadir).parent / "m8x_263_g0.gcode"
+    g1 = Path(args.datadir).parent / "m8x_263_g1.gcode"
+
+    base = collect_baseline(args, results, g0)
+    if base is None:
+        return m7.m7_verdict(results)
+    combo = collect_combo(args, results, g1)
+    if combo is None:
+        return m7.m7_verdict(results)
+
+    echo0, echo1 = base["echo"], combo["echo"]
+    f0, f1 = base["f"], combo["f"]
+    sup0, sup1 = base["sup"], combo["sup"]
+    supl0, supl1 = base["supl"], combo["supl"]
+    anc = combo["anc"]
+
+    def norm(v):
+        return str(v).lower().replace("%", "").replace("mm", "").strip()
+    want = {"bridge_flow": "1", "bridge_density": "100%",
+            "thick_bridges": "1", "bridge_angle": "0",
+            "max_bridge_length": "30"}
+    echo_ok = all(norm(echo1.get(k, "")) == norm(v)
+                  for k, v in want.items())
+    results["G-code 回读 5 项搭桥参数"] = (
+        f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
+
+    ang = f1.get("angle")
+    results["桥接线方向 0°"] = (
+        f"PASS (angle={ang}°)"
+        if ang is not None and (abs(ang) <= 5 or abs(ang - 180) <= 5)
+        else f"FAIL (angle={ang})")
+    rat = f1.get("ratio")
+    results["线距对应 100% 密度（密集重叠 0.7~1.0）"] = (
+        f"PASS (spacing/width={rat:.3f})"
+        if rat is not None and 0.7 <= rat <= 1.0
+        else f"FAIL (ratio={rat})")
+    results["桥接区连续锚固（端点贴墙≥90%）"] = (
+        f"PASS (anchored={anc:.3f}, n={combo['anc_n']})"
+        if anc is not None and anc >= 0.9
+        else f"FAIL (anchored={anc}, n={combo['anc_n']})")
+    epm0, epm1 = f0.get("epm"), f1.get("epm")
+    epm_r = (epm1 / epm0) if epm0 and epm1 else None
+    results["厚桥开启后桥接流量/层数增加"] = (
+        f"PASS (E/mm {epm0:.5f}->{epm1:.5f} ratio={epm_r:.3f}, "
+        f"layers {len(f0.get('zs', []))}->{len(f1.get('zs', []))})"
+        if epm_r is not None and epm_r >= 1.02
+        else f"FAIL (E/mm {epm0}->{epm1}, "
+             f"layers {len(f0.get('zs', []))}->{len(f1.get('zs', []))})")
+    results["30mm 阈值条件（模型含>30mm桥段）"] = (
+        f"PASS (baseline max_seg={f0.get('max_seg'):.2f}, "
+        f"combo max_seg={f1.get('max_seg'):.2f}, "
+        f"support {sup0:.1f}->{sup1:.1f})"
+        if (f0.get("max_seg") or 0) > 30.0 else
+        f"FAIL (max_seg={f0.get('max_seg')})")
+    results["超30mm跨度触发支撑（组合 support>0）"] = (
+        f"PASS (support {sup0:.1f}->{sup1:.1f}, layers "
+        f"{len(supl0)}->{len(supl1)})"
+        if sup1 > 0 else f"FAIL (support {sup0:.1f}->{sup1:.1f})")
+    results["30mm 阈值：组合支撑少于基准（短桥免支撑）"] = (
+        f"PASS (support {sup0:.1f}->{sup1:.1f})"
+        if sup0 > 0 and sup1 < sup0 else
+        f"FAIL (support {sup0:.1f}->{sup1:.1f})")
+    results["app alive"] = (
+        "PASS" if base["alive"] and combo["alive"] else "FAIL")
+    return m7.m7_verdict(results)
 
 
 if __name__ == "__main__":
