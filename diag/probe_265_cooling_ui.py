@@ -155,19 +155,25 @@ def set_edit_near(dlg, row_y, value):
         return False
     r, h = best
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    winutil.force_set_foreground(dlg)
+    time.sleep(0.3)
     winutil.user32.SetCursorPos(cx, cy)
     time.sleep(0.2)
     winutil.real_click_screen(cx, cy)
-    time.sleep(0.3)
-    winutil.select_all(h)
-    winutil.msg_text(h, str(value))
-    time.sleep(0.3)
-    buf = ctypes.create_unicode_buffer(64)
-    winutil.user32.GetWindowTextW(h, buf, 64)
-    mdu._send_keys([(0x0D, False), (0x0D, True)])
     time.sleep(0.5)
-    print(f"{LOG} edit -> {buf.value!r}")
-    return True
+    VK_CONTROL, VK_A, VK_DELETE, VK_RETURN = 0x11, 0x41, 0x2E, 0x0D
+    mdu._send_keys([(VK_CONTROL, False), (VK_A, False), (VK_A, True),
+                    (VK_CONTROL, True)])
+    time.sleep(0.15)
+    mdu._send_keys([(VK_DELETE, False), (VK_DELETE, True)])
+    time.sleep(0.2)
+    mdu._send_chars(str(value))
+    time.sleep(0.3)
+    mdu._send_keys([(VK_RETURN, False), (VK_RETURN, True)])
+    time.sleep(0.6)
+    live = mdu.edit_value(h)
+    print(f"{LOG} edit -> {live!r}")
+    return bool(live and live.strip().startswith(str(value)))
 
 
 def set_threshold_combo(session, dlg, row_y, target="10"):
@@ -221,29 +227,29 @@ def set_threshold_combo(session, dlg, row_y, target="10"):
     if not popup:
         return False
     pr = popup[2]
-    n = 6  # 0%, 10%, 25%, 50%, 75%, 95%
-    for idx in range(n):
-        if idx > 0:
-            winutil.real_click_screen(cx, cy)
-            time.sleep(0.8)
-            popup = None
-            for _ in range(15):
-                popup = export_util.wait_popup(session.pid, timeout_s=0.5)
-                if popup:
-                    break
-            if not popup:
-                print(f"{LOG} reopen popup failed at row{idx}")
-                break
-            pr = popup[2]
-        ry = pr[1] + int((pr[3] - pr[1]) * (idx + 0.5) / n)
-        rx = (pr[0] + pr[2]) // 2
-        winutil.real_click_screen(rx, ry)
-        time.sleep(0.8)
-        txt2 = winutil.window_title(k)
-        print(f"{LOG} row{idx} @({rx},{ry}) -> combo text={txt2!r}")
-        if target in str(txt2):
-            return True
-    print(f"{LOG} target {target} not selected")
+    time.sleep(0.5)
+    try:
+        from PIL import ImageGrab
+        import numpy as np
+        shot = ImageGrab.grab(bbox=(pr[0], pr[1], pr[2], pr[3]))
+        arr = np.array(shot)[:, :, ::-1].copy()
+        words = mdu.ocr_words_img(arr, scale=3)
+        print(f"{LOG} screen popup words="
+              f"{[(t, x, y) for t, x, y, ww, wh in words]}")
+        for t, x, y, ww, wh in words:
+            if t.strip().rstrip("%") == target:
+                winutil.real_click_screen(pr[0] + x + ww // 2,
+                                          pr[1] + y + wh // 2)
+                time.sleep(0.8)
+                txt2 = winutil.window_title(k)
+                print(f"{LOG} clicked {t!r} -> combo text={txt2!r}")
+                if target in str(txt2):
+                    return True
+    except Exception as ex:
+        print(f"{LOG} screen grab/ocr err={ex!r}")
+    print(f"{LOG} target {target} not found in popup")
+    winutil.user32.keybd_event(0x1B, 0, 0, 0)
+    winutil.user32.keybd_event(0x1B, 0, 2, 0)
     return False
 
 
