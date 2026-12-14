@@ -91,6 +91,13 @@ def main() -> int:
         winutil._send_msg(h, 0x0101, 0x0D, 0)
         time.sleep(0.5)
         print(f"{LOG} after msg enter={mdu.edit_value(h)!r}")
+        # real click the threshold combo to move focus off the Edit (fires
+        # the wx text/kill-focus event), then ESC the popup
+        winutil.real_click_screen(880, 550)
+        time.sleep(0.6)
+        mdu._send_keys([(0x1B, False), (0x1B, True)])
+        time.sleep(0.5)
+        print(f"{LOG} after focus-out={mdu.edit_value(h)!r}")
         P.show_values("after", dlg)
         winutil.close_window(dlg)
         time.sleep(1.5)
