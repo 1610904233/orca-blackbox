@@ -267,7 +267,19 @@ def collect_combo(args, results, g1):
         m7.ensure_maximized(session)
         if not add_model(session):
             return None
-        print(f"{LOG} speed tab={pp.click_tab(session, 'Speed', 'first layer')}")
+        pp.ensure_advanced(session, want=True)
+        time.sleep(2.0)
+        ok_tab = False
+        for _attempt in range(3):
+            ok_tab = pp.click_tab(session, "Speed", "first layer")
+            print(f"{LOG} speed tab attempt{_attempt}={ok_tab}")
+            if ok_tab:
+                break
+            time.sleep(2.0)
+        if not ok_tab:
+            results["Speed 参数页"] = "FAIL (tab not found)"
+            return None
+        results["Speed 参数页"] = "PASS"
         time.sleep(2.0)
         ok_sp, got = set_overhang_speeds(
             session, ["40", "30", "20", "10", "5"])
