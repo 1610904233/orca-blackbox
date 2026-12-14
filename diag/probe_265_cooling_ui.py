@@ -220,20 +220,30 @@ def set_threshold_combo(session, dlg, row_y, target="10"):
     print(f"{LOG} threshold popup={popup}")
     if not popup:
         return False
-    pr, ph = popup[2], popup[3]
-    time.sleep(0.6)
-    cw, ch, bgra = winutil.capture_window(ph)
-    img = np.frombuffer(bgra, np.uint8).reshape(ch, cw, 4)[:, :, :3]
-    words = mdu.ocr_words_img(img, scale=3)
-    print(f"{LOG} popup words={[(t, x, y) for t, x, y, ww, wh in words]}")
-    for t, x, y, ww, wh in words:
-        if t.strip().rstrip("%") == target:
-            winutil.real_click_screen(pr[0] + x + ww // 2,
-                                      pr[1] + y + wh // 2)
-            print(f"{LOG} clicked {t!r}")
+    pr = popup[2]
+    n = 6  # 0%, 10%, 25%, 50%, 75%, 95%
+    for idx in range(n):
+        if idx > 0:
+            winutil.real_click_screen(cx, cy)
             time.sleep(0.8)
+            popup = None
+            for _ in range(15):
+                popup = export_util.wait_popup(session.pid, timeout_s=0.5)
+                if popup:
+                    break
+            if not popup:
+                print(f"{LOG} reopen popup failed at row{idx}")
+                break
+            pr = popup[2]
+        ry = pr[1] + int((pr[3] - pr[1]) * (idx + 0.5) / n)
+        rx = (pr[0] + pr[2]) // 2
+        winutil.real_click_screen(rx, ry)
+        time.sleep(0.8)
+        txt2 = winutil.window_title(k)
+        print(f"{LOG} row{idx} @({rx},{ry}) -> combo text={txt2!r}")
+        if target in str(txt2):
             return True
-    print(f"{LOG} target {target} not in popup")
+    print(f"{LOG} target {target} not selected")
     return False
 
 
@@ -278,7 +288,7 @@ def main() -> int:
         spd_y = None
         for y, txt in rows_of(capture_words(dlg)):
             low = txt.lower()
-            if "%" in low and "100" in low:
+            if "%" in low and "100" in low and "threshold" not in low                     and "for" not in low:
                 spd_y = y
                 break
         print(f"{LOG} thr_y={thr_y} spd_y={spd_y}")
