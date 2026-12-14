@@ -22,6 +22,7 @@ def main() -> int:
 
     import m7_common as m7
     from harness import winutil, mix_dialog_util as mdu
+    from harness.process_panel import focus_hwnd
     from m3_common import add_common_args, boot_session
     import probe_265_cooling_ui as P
 
@@ -63,13 +64,24 @@ def main() -> int:
         r, h = target
         print(f"{LOG} before edit_value={mdu.edit_value(h)!r}")
         cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-        # attempt 1: real click + real keys, no Enter (Tab to commit)
+        # dump Button texts (OK/Cancel?)
+        for k in P.all_children(dlg):
+            if winutil.window_class(k) == "Button":
+                tt = winutil.window_title(k)
+                if tt.strip():
+                    print(f"{LOG} btn {tt!r} rect={winutil.window_rect(k)}")
+        # attempt 1: real click with focus verification + real keys
         winutil.force_set_foreground(dlg)
-        time.sleep(0.3)
-        winutil.user32.SetCursorPos(cx, cy)
-        time.sleep(0.2)
-        winutil.real_click_screen(cx, cy)
-        time.sleep(0.5)
+        time.sleep(0.4)
+        for _ in range(4):
+            winutil.user32.SetCursorPos(cx, cy)
+            time.sleep(0.15)
+            winutil.real_click_screen(cx, cy)
+            time.sleep(0.5)
+            fh = focus_hwnd(h)
+            print(f"{LOG} focus={hex(fh) if fh else None} target={hex(h)}")
+            if fh == h:
+                break
         mdu._send_keys([(0x11, False), (0x41, False), (0x41, True),
                         (0x11, True)])
         time.sleep(0.15)
@@ -81,6 +93,9 @@ def main() -> int:
         mdu._send_keys([(0x09, False), (0x09, True)])  # Tab
         time.sleep(0.5)
         print(f"{LOG} after Tab={mdu.edit_value(h)!r}")
+        mdu._send_keys([(0x0D, False), (0x0D, True)])  # Enter
+        time.sleep(0.5)
+        print(f"{LOG} after Enter={mdu.edit_value(h)!r}")
         # attempt 2: message-level EM_SETSEL + WM_CHAR
         winutil._send_msg(h, 0x00B1, 0, -1)
         time.sleep(0.2)
