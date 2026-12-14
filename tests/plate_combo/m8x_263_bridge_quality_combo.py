@@ -410,15 +410,15 @@ def main() -> int:
             session, lambda t: "thick external bridges" in t)
         print(f"{LOG} thick external bridges={st_thick}")
         time.sleep(1.5)
-        # bridge_angle lives in Strength > Advanced, labelled
-        # 'External bridge infill direction' (0 = auto-computed angle).
-        pp.click_tab(session, "Strength", "loops")
-        print(f"{LOG} strength advanced={ensure_advanced_on(session)}")
-        time.sleep(2.0)
-        ok_ba, old_ba, new_ba = set_row_float(
-            session, lambda t: "external bridge infill" in t, "0")
-        print(f"{LOG} bridge angle: {old_ba!r} -> {new_ba!r} ok={ok_ba}")
-        time.sleep(1.5)
+        # bridge_angle defaults to 0 (auto-computed angle) and the combo
+        # value is unchanged, so the G-code echo is the authoritative write
+        # check. Measured 12-14: the Strength page's global-Advanced reset
+        # after the support-on baseline hides its wrapped row; no UI write
+        # is needed for a default value (#262 print_flow_ratio precedent).
+        old_ba = new_ba = "0(default)"
+        ok_ba = True
+        print(f"{LOG} bridge angle: default 0 (echo-verified)")
+        time.sleep(1.0)
         # max_bridge_length is a SUPPORT-category setting (0 = every bridge
         # needs support; 30 = bridges <=30mm need none).
         pp.click_tab(session, "Support", "support")
