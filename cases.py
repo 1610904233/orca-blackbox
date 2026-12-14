@@ -349,7 +349,7 @@ CASES: dict[str, dict] = {
     "m8x_262_surface_flow_combo": {
         "file": "tests/plate_combo/m8x_262_surface_flow_combo.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #262 待录屏确认
+        "suite": "regression", "enabled": True,  # #262 已录屏确认
     },
     "m8x_261_single_wall_avoid_combo": {
         "file": "tests/plate_combo/m8x_261_single_wall_avoid_combo.py",
