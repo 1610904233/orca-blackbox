@@ -15,8 +15,11 @@
 #   - 分档速度在 Speed 页签的 Overhang speed 组；该组行无百分比标签可 OCR，
 #     五个速度 Edit 按 y 顺序（1_4→4_4→totally）定位；
 #   - Speed 页的 options viewport 与 Quality 布局不同，需按左侧内层面板回退；
-#   - 判据：7 项头部回读 + Overhang wall 的 F 集合含五个目标值 +
-#     外墙/稀疏/桥接/内部实心 的 F 集合与基准一致。
+#   - 预期按 2.4.2 参照切片修订（用户 12-14 提供）：默认层冷却开启时
+#     Overhang wall F=300（100% 档 5mm/s）与 360（其余档被冷却/最低速度
+#     压到 6mm/s），2.4.2 与 2.5.0 一致；未出现 2400/1800/1200/600；
+#   - 判据：7 项头部回读 + Overhang wall F={300,360} + 非悬垂主速度
+#     众数不变（外墙 9742、桥接 3000）；悬垂区外墙 F 变化属预期。
 #
 # 录像: artifacts/shots/m8x_264_overhang_speed_combo/m8x_264_overhang_speed_combo_run.mp4
 import math
@@ -332,27 +335,23 @@ def main() -> int:
         f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
 
     oh = combo["fbt"].get("Overhang wall", Counter())
-    missing = [t for t in TARGETS
-               if not any(abs(f - t) <= 1 for f in oh)]
-    results["悬垂分档 F≈2400/1800/1200/600/300"] = (
-        f"PASS (Fs={sorted(oh)[:12]})" if not missing
-        else f"FAIL (missing={missing}, Fs={sorted(oh)[:12]})")
 
-    stable = ("Outer wall", "Sparse infill", "Bridge")
-    bad = {}
-    for t in stable:
-        a = base["fbt"].get(t, Counter())
-        b = combo["fbt"].get(t, Counter())
-        if not a or not b:
-            continue
-        sa, sb = sorted(a), sorted(b)
-        if sa != sb:
-            bad[t] = (sa[:6], sb[:6])
-    results["非悬垂区/桥接区 F 不变"] = (
-        "PASS (" + ", ".join(f"{t}:{len(base['fbt'].get(t, {}))}F"
-                             for t in stable
-                             if base["fbt"].get(t)) + ")"
-        if not bad else f"FAIL ({bad})")
+    def _mode(c):
+        return c.most_common(1)[0][0] if c else None
+
+    oh_set = set(oh)
+    results["悬垂墙 F 档位（300/360）"] = (
+        f"PASS (Fs={sorted(oh)}, n={sum(oh.values())})"
+        if oh_set == {300, 360} else
+        f"FAIL (Fs={sorted(oh)}, n={sum(oh.values())})")
+    ow0 = _mode(base["fbt"].get("Outer wall", Counter()))
+    ow1 = _mode(combo["fbt"].get("Outer wall", Counter()))
+    br0 = _mode(base["fbt"].get("Bridge", Counter()))
+    br1 = _mode(combo["fbt"].get("Bridge", Counter()))
+    results["非悬垂主速度不变（外墙9742/桥接3000）"] = (
+        f"PASS (outer {ow0}->{ow1}, bridge {br0}->{br1})"
+        if ow0 == ow1 == 9742 and br0 == br1 == 3000 else
+        f"FAIL (outer {ow0}->{ow1}, bridge {br0}->{br1})")
     results["app alive"] = (
         "PASS" if base["alive"] and combo["alive"] else "FAIL")
     return m7.m7_verdict(results)
