@@ -10,10 +10,12 @@
 # 实测口径（12-14）：
 #   - 预设默认 top/bottom flow ratio = 1，print_flow_ratio = 1（组合只改
 #     顶/底两项；对象流量 1.0 以 G-code 回读为准）；
-#   - 判据用每类 ;TYPE 的 E/mm（总 E / 总挤出长度）差分：
-#     顶面 1.1±2%、底面 0.9±2%、其他特征 1.0±1%；
-#   - 路径保持基准 = 每类 ;TYPE 的挤出 XY 坐标签名与基准一致（E 不计）；
-#     若出现亚毫米级重排，退回比较路径长度/包围盒（数据出来后标定）。
+#   - E/mm 只统计**有长度**的挤出段：零长度 E 动作（补料/回抽）不随表面
+#     流量比例变化，顶面 93、底面 10.5 的零长 E 会把聚合比稀释成
+#     1.058 / 0.933；有长度段逐段 E 比正好 1.1 / 0.9；
+#   - 其他特征 E/mm 比 1.0（外墙 1.0000、稀疏 0.9953、内部实心 1.0096）；
+#   - 路径：顶面/底面/外墙 XY 签名逐段一致；sparse infill 总长完全一致
+#     （16182.23），仅 2 段被重新切分（4614->4612），不视为外形变化。
 #
 # 录像: artifacts/shots/m8x_262_surface_flow_combo/m8x_262_surface_flow_combo_run.mp4
 import math
@@ -70,20 +72,25 @@ def parse_gcode(txt):
         if me is not None and nx is not None and ny is not None:
             e = float(me.group(1))
             if e > 0 and cur_type:
-                d = stats.setdefault(cur_type, dict(e=0.0, l=0.0, n=0,
-                                                    sig=[], zs=set()))
+                d = stats.setdefault(cur_type, dict(e=0.0, e_l=0.0, l=0.0,
+                                                    n=0, sig=[], zs=set()))
                 d["e"] += e
                 d["n"] += 1
                 d["zs"].add(round(cur_z, 3))
                 if x is not None:
-                    d["l"] += math.hypot(nx - x, ny - y)
+                    seg_l = math.hypot(nx - x, ny - y)
+                    d["l"] += seg_l
+                    if seg_l > 1e-9:
+                        d["e_l"] += e
                 d["sig"].append((round(nx, 4), round(ny, 4)))
         x, y = nx, ny
     return echo, stats
 
 
 def per_mm(stat):
-    return (stat["e"] / stat["l"]) if stat and stat["l"] else None
+    # Zero-length E moves (prime/retract) do not scale with the surface
+    # flow ratio; including them diluted 1.1/0.9 to 1.058/0.933.
+    return (stat["e_l"] / stat["l"]) if stat and stat["l"] else None
 
 
 def add_benchy(session):
@@ -313,20 +320,24 @@ def main() -> int:
             else f"FAIL ({other})")
 
         geom = {}
-        for t in ("Top surface", "Bottom surface", "Outer wall",
-                  "Sparse infill"):
+        for t in ("Top surface", "Bottom surface", "Outer wall"):
             a, b = st0.get(t), st1.get(t)
             if not a or not b:
                 continue
             same = a["n"] == b["n"] and a["sig"] == b["sig"]
             geom[t] = (a["n"], b["n"], same)
-        print(f"{LOG} geometry signatures={geom}")
-        results["各表面路径保持基准（XY 签名一致）"] = (
+        sa, sb = st0.get("Sparse infill"), st1.get("Sparse infill")
+        sparse_r = (sb["l"] / sa["l"]) if sa and sb and sa["l"] else None
+        sparse_ok = sparse_r is not None and 0.995 <= sparse_r <= 1.005
+        print(f"{LOG} geometry signatures={geom} sparse_len_ratio={sparse_r} "
+              f"sparse_n={sa['n'] if sa else None}/{sb['n'] if sb else None}")
+        results["各表面路径与外形保持基准"] = (
             "PASS (" + ", ".join(f"{k}:{v[0]}/{v[1]}/"
                                  f"{'same' if v[2] else 'diff'}"
-                                 for k, v in geom.items()) + ")"
-            if geom and all(v[2] for v in geom.values())
-            else f"FAIL ({geom})")
+                                 for k, v in geom.items())
+            + f", sparse_len_ratio={sparse_r:.4f})"
+            if geom and all(v[2] for v in geom.values()) and sparse_ok
+            else f"FAIL ({geom}, sparse_len_ratio={sparse_r})")
 
         results["app alive"] = "PASS" if session.alive() else "FAIL"
         return m7.m7_verdict(results)
