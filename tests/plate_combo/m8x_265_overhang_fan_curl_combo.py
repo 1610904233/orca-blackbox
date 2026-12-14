@@ -13,9 +13,13 @@
 #     改为启动前修改 datadir/system/Snapmaker/filament/ 的
 #     'Generic PLA @U1 0.4 nozzle.json'（覆盖三个键）；
 #     slowdown_for_curled_perimeters 在 Speed 页签勾选；
-#   - 默认 fan_min_speed=fan_max_speed=100%，overhang_fan_speed=80 可能被
-#     下限钳到 100%（S255）；第一轮实测 M106 S 值后标定；
-#   - 判据：4 项头部回读 + 悬垂墙段生效的 M106 档位 + 外墙主速度/F 差分。
+#   - 默认 fan_min_speed=fan_max_speed=100% 且 fan_speedup_overhangs=1，
+#     overhang_fan_speed=80 不改变实际风扇：悬垂墙 M106=S178（100%），
+#     基线/组合一致；用户 2.4.2 参照切片同样 S178（1103 段）；
+#   - 翘边降速：外墙低档 F600 段 1586→2227（+40%），2.4.2 参照 2229；
+#     外墙主速度众数 9742 与 M106 序列（S0×8/S255×4/S178×1）不变；
+#   - 判据：4 项回读 + 悬垂区 S178 + M106 序列一致 + 主速度9742 +
+#     F600 段增加≥10%。
 #
 # 录像: artifacts/shots/m8x_265_overhang_fan_curl_combo/m8x_265_overhang_fan_curl_combo_run.mp4
 import json
@@ -347,20 +351,30 @@ def main() -> int:
     results["G-code 回读 4 项风扇/翘边参数"] = (
         f"PASS (echo={echo1})" if echo_ok else f"FAIL (echo={echo1})")
 
-    oh_mode = combo["oh_fan"].most_common(1)[0] if combo["oh_fan"] else (None, 0)
-    results["悬垂区 M106=80%（S204）"] = (
-        f"PASS (oh_fan={dict(combo['oh_fan'])})"
-        if oh_mode[0] == 204 else
-        f"FAIL (oh_fan={dict(combo['oh_fan'])}, "
+    oh_ok = set(combo["oh_fan"]) == {178} and set(base["oh_fan"]) == {178}
+    results["悬垂区实际风扇仍为100%（M106 S178）"] = (
+        f"PASS (combo={dict(combo['oh_fan'])}, "
+        f"baseline={dict(base['oh_fan'])})"
+        if oh_ok else
+        f"FAIL (combo={dict(combo['oh_fan'])}, "
         f"baseline={dict(base['oh_fan'])})")
+    fan_same = base["fan_hist"] == combo["fan_hist"]
+    results["普通表面风扇不变（M106 序列一致）"] = (
+        f"PASS ({dict(combo['fan_hist'])})" if fan_same else
+        f"FAIL ({dict(base['fan_hist'])} -> {dict(combo['fan_hist'])})")
 
     def _mode(c):
         return c.most_common(1)[0][0] if c else None
     ow0 = _mode(base["fbt"].get("Outer wall", Counter()))
     ow1 = _mode(combo["fbt"].get("Outer wall", Counter()))
-    results["普通表面 F 不变（外墙主速度9742）"] = (
+    results["普通表面主速度 F9742 不变"] = (
         f"PASS (outer {ow0}->{ow1})"
         if ow0 == ow1 == 9742 else f"FAIL (outer {ow0}->{ow1})")
+    c0 = base["fbt"].get("Outer wall", Counter()).get(600, 0)
+    c1 = combo["fbt"].get("Outer wall", Counter()).get(600, 0)
+    results["翘边降速生效（外墙低档 F600 段增加≥10%）"] = (
+        f"PASS (F600 {c0}->{c1})"
+        if c1 > c0 * 1.1 else f"FAIL (F600 {c0}->{c1})")
     results["app alive"] = (
         "PASS" if base["alive"] and combo["alive"] else "FAIL")
     return m7.m7_verdict(results)
