@@ -141,41 +141,27 @@ def collect_overhang_edits(session):
     rect, gy, txt = find_row(session, lambda t: "overhang speed" in t)
     if not gy:
         return None, []
-    vp = viewport(session)
+    # MEASURED 12-14: the five speed Edits sit at client x=201-250
+    # (width 49px), y 876/902/928/954/980, 26px apart — LEFT of
+    # option_edit_at's x_lo=220, which is why it found none. Take the
+    # narrow Edits below the group title in y order.
     out = []
-    for step in range(4):
-        words = pp.ocr_band(session)
-        rows = {}
-        for w, x, y, ww, hh in words:
-            rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
-        gy_new = None
-        edits = []
-        for key in sorted(rows):
-            toks = sorted(rows[key], key=lambda t: t[1])
-            row_txt = " ".join(t[0] for t in toks)
-            y_row = toks[0][2] + toks[0][4] // 2
-            if "overhang speed" in row_txt.lower():
-                gy_new = y_row
-                continue
-            if gy_new is None or y_row <= gy_new + 8:
-                continue
-            hit = pp.option_edit_at(session, y_row)
-            if hit:
-                edits.append((y_row, hit[0], hit[1]))
-        dedup = []
-        for y_row, r, h in sorted(edits, key=lambda t: t[0]):
-            if dedup and abs(y_row - dedup[-1][0]) <= 6:
-                continue
-            dedup.append((y_row, r, h))
-        if dedup:
-            out = dedup
-        if len(out) >= 5:
-            break
-        if not vp:
-            break
-        pp.wheel_viewport(session, vp, 1, delta=-120)
-        time.sleep(0.5)
-    print(f"{LOG} overhang group y={gy} txt={txt!r} edits={len(out)}")
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if c != "Edit" or not pp.user32.IsWindowVisible(h):
+            continue
+        w = r[2] - r[0]
+        hh = r[3] - r[1]
+        if not (40 <= w <= 60 and 12 <= hh <= 26):
+            continue
+        if not (180 <= lx <= 380):
+            continue
+        if ly <= gy + 8:
+            continue
+        out.append((ly, r, h))
+    out.sort(key=lambda t: t[0])
+    out = out[:5]
+    print(f"{LOG} overhang group y={gy} txt={txt!r} edits={len(out)} "
+          f"ys={[round(t[0]) for t in out]}")
     return gy, out
 
 
