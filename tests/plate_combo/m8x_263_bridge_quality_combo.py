@@ -367,6 +367,12 @@ def main() -> int:
         time.sleep(2.0)
         results["前置：开启支撑"] = (
             "PASS" if st_support0 else "FAIL (enable support checkbox)")
+        # leave the Support page before slicing: slicing while it is active
+        # left the process panel in a state where Advanced read OFF and the
+        # advanced groups stayed hidden.
+        pp.click_tab(session, "Quality", "height")
+        print(f"{LOG} baseline-quality advanced={ensure_advanced_on(session)}")
+        time.sleep(2.0)
 
         sliced0 = slice_and_wait(session, model_arrived=True, timeout_s=300)
         ok0, _b0 = export_and_check(session, g0, timeout_s=120)
@@ -385,6 +391,7 @@ def main() -> int:
 
         print(f"{LOG} switch prepare={c238.switch_to_prepare(session)}")
         time.sleep(2.0)
+        pp.click_tab(session, "Strength", "loops")
         tab = pp.click_tab(session, "Quality", "height")
         print(f"{LOG} quality advanced={ensure_advanced_on(session)}")
         results["Quality 参数页"] = "PASS" if tab else "FAIL"
