@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# probe_265_cooling_ui.py — open slot '...' > Edit > Material settings >
-# Cooling, locate the overhang fan fields, set threshold 10% / speed 80%,
+# probe_265_cooling_ui.py — open slot '...' > Edit > Material settings,
+# switch Advanced ON + Cooling, set overhang threshold 10% / fan speed 80%,
 # close, reopen and read back. diag-only.
 import ctypes
 import sys
@@ -48,10 +48,6 @@ def open_dialog(session):
             continue
         if winutil.window_title(h).strip().lower() == "material settings":
             return h
-        r = winutil.window_rect(h)
-        if winutil.window_class(h) == "#32770" and \
-                (r[2] - r[0]) > 500 and (r[3] - r[1]) > 400:
-            return h
     return None
 
 
@@ -61,21 +57,6 @@ def capture_words(hwnd):
     w, h, bgra = winutil.capture_window(hwnd)
     img = np.frombuffer(bgra, np.uint8).reshape(h, w, 4)[:, :, :3]
     return mdu.ocr_words_img(img, scale=3)
-
-
-def dialog_edits(hwnd):
-    from harness import winutil
-    CB = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    kids = []
-    def cb(k, _l):
-        kids.append(k); return True
-    winutil.user32.EnumChildWindows(hwnd, CB(cb), 0)
-    out = []
-    for k in kids:
-        if winutil.window_class(k) == "Edit" and \
-                winutil.user32.IsWindowVisible(k):
-            out.append((winutil.window_rect(k), k))
-    return out
 
 
 def rows_of(words):
@@ -90,60 +71,85 @@ def rows_of(words):
     return out
 
 
-def click_advanced_toggle(session, dlg):
+def dialog_edits(hwnd):
     from harness import winutil
-    words = capture_words(dlg)
-    for w, x, y, ww, hh in words:
+    CB = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    kids = []
+    def cb(k, _l):
+        kids.append(k); return True
+    winutil.user32.EnumChildWindows(hwnd, CB(cb), 0)
+    return [(winutil.window_rect(k), k) for k in kids
+            if winutil.window_class(k) == "Edit"
+            and winutil.user32.IsWindowVisible(k)]
+
+
+def click_advanced_right(session, dlg):
+    from harness import winutil
+    for w, x, y, ww, hh in capture_words(dlg):
         if w.strip().lower() == "advanced" and y < 50:
             sx, sy = winutil.client_to_screen(dlg, x + ww + 20,
                                               y + hh // 2)
-            print(f"{LOG} click Advanced toggle @({sx},{sy})")
+            print(f"{LOG} click Advanced @({sx},{sy})")
             winutil.real_click_screen(sx, sy)
-            time.sleep(1.2)
+            time.sleep(1.5)
             return True
-    print(f"{LOG} Advanced toggle not found")
     return False
 
 
 def click_cooling_tab(session, dlg):
     from harness import winutil
-    words = capture_words(dlg)
-    for w, x, y, ww, hh in words:
+    for w, x, y, ww, hh in capture_words(dlg):
         if w.strip().lower() == "cooling":
             sx, sy = winutil.client_to_screen(dlg, x + ww // 2, y + hh // 2)
-            print(f"{LOG} click Cooling tab @({sx},{sy})")
+            print(f"{LOG} click Cooling @({sx},{sy})")
             winutil.real_click_screen(sx, sy)
             time.sleep(1.5)
             return True
-    print(f"{LOG} Cooling tab not found")
     return False
 
 
-def set_field(session, dlg, row_key, value):
+def wheel_dialog(dlg, notches=3, delta=-120):
     from harness import winutil
+    r = winutil.window_rect(dlg)
+    cx, cy = (r[0] + r[2]) // 2, r[1] + (r[3] - r[1]) * 2 // 3
+    winutil.user32.SetCursorPos(cx, cy)
+    time.sleep(0.2)
+    for _ in range(notches):
+        ev = winutil._INPUT()
+        ev.type = 0
+        ev.value.dx = 0
+        ev.value.dy = 0
+        ev.value.mouseData = delta & 0xFFFFFFFF
+        ev.value.dwFlags = 0x0800
+        winutil.user32.SendInput(1, ctypes.byref(ev),
+                                 ctypes.sizeof(winutil._INPUT))
+        time.sleep(0.1)
+    time.sleep(0.6)
+
+
+def set_field(session, dlg, pred, value):
+    from harness import winutil, mix_dialog_util as mdu
     words = capture_words(dlg)
     rows = rows_of(words)
     ox, oy = winutil.client_to_screen(dlg, 0, 0)
     target_y = None
     for y, txt in rows:
-        low = txt.lower()
-        if all(k in low for k in row_key):
+        if pred(txt.lower()):
             target_y = y
             print(f"{LOG} row {txt!r} y={y}")
             break
     if target_y is None:
-        print(f"{LOG} row {row_key} not found; rows={rows}")
+        print(f"{LOG} pred not found; rows={rows}")
         return False
     edits = dialog_edits(dlg)
     best = None
     for er, eh in edits:
         cy = (er[1] + er[3]) // 2 - oy
-        if abs(cy - target_y) <= 16:
+        if abs(cy - target_y) <= 18:
             if best is None or er[0] < best[0][0]:
                 best = (er, eh)
     if not best:
-        print(f"{LOG} no edit near y={target_y}; edits="
-              f"{[(e[0], e[1]) for e in edits]}")
+        print(f"{LOG} no edit near y={target_y}")
         return False
     er, eh = best
     cx, cy = (er[0] + er[2]) // 2, (er[1] + er[3]) // 2
@@ -156,12 +162,19 @@ def set_field(session, dlg, row_key, value):
     time.sleep(0.3)
     buf = ctypes.create_unicode_buffer(64)
     winutil.user32.GetWindowTextW(eh, buf, 64)
-    # commit: press Enter
-    from harness import mix_dialog_util as mdu
     mdu._send_keys([(0x0D, False), (0x0D, True)])
     time.sleep(0.5)
-    print(f"{LOG} set {row_key} -> {buf.value!r}")
+    print(f"{LOG} set -> {buf.value!r}")
     return True
+
+
+def show_values(tag, dlg):
+    for y, txt in rows_of(capture_words(dlg)):
+        low = txt.lower()
+        if ("activation" in low or "threshold" in low
+                or "fan speed" in low or "external" in low
+                or "bridges" in low):
+            print(f"{LOG} {tag} y={y} {txt!r}")
 
 
 def main() -> int:
@@ -181,37 +194,31 @@ def main() -> int:
         print(f"{LOG} dlg=0x{dlg:x}" if dlg else f"{LOG} no dialog")
         if not dlg:
             return 1
-        click_advanced_toggle(session, dlg)
+        click_advanced_right(session, dlg)
         click_cooling_tab(session, dlg)
-        words = capture_words(dlg)
-        for y, txt in rows_of(words):
-            print(f"{LOG} row y={y} {txt!r}")
-        ok1 = set_field(session, dlg,
-                        ("overhang", "activation", "threshold"), "10")
-        ok2 = set_field(session, dlg,
-                        ("external", "bridges", "fan", "speed"), "80")
+        show_values("before", dlg)
+        ok1 = set_field(
+            session, dlg,
+            lambda t: "threshold" in t and "%" in t
+            and "fan speed" not in t and "layer" not in t, "10")
+        wheel_dialog(dlg, 3, -120)
+        show_values("scrolled", dlg)
+        ok2 = set_field(
+            session, dlg,
+            lambda t: "fan speed" in t and "%" in t
+            and ("external" in t or "bridges" in t), "80")
         print(f"{LOG} set ok: threshold={ok1} speed={ok2}")
-        # read back before closing
-        for label, key in (("threshold", ("overhang", "activation", "threshold")),
-                           ("speed", ("external", "bridges", "fan", "speed"))):
-            words = capture_words(dlg)
-            rows = rows_of(words)
-            print(f"{LOG} after {label}: "
-                  f"{[t for y, t in rows if 'overhang' in t.lower() or 'fan' in t.lower()]}")
+        show_values("after", dlg)
         winutil.close_window(dlg)
         time.sleep(1.5)
-        # reopen to confirm persistence
         dlg2 = open_dialog(session)
-        print(f"{LOG} reopen dlg=0x{dlg2:x}" if dlg2 else f"{LOG} reopen failed")
+        print(f"{LOG} reopen=0x{dlg2:x}" if dlg2 else f"{LOG} reopen failed")
         if dlg2:
-            click_advanced_toggle(session, dlg2)
             click_cooling_tab(session, dlg2)
-            for label, key in (("threshold", ("overhang", "activation", "threshold")),
-                               ("speed", ("external", "bridges", "fan", "speed"))):
-                words = capture_words(dlg2)
-                rows = rows_of(words)
-                print(f"{LOG} reopen {label}: "
-                      f"{[t for y, t in rows if 'overhang' in t.lower() or 'fan' in t.lower()]}")
+            texts = " ".join(t for _y, t in rows_of(capture_words(dlg2))).lower()
+            if "activation" not in texts:
+                click_advanced_right(session, dlg2)
+            show_values("reopen", dlg2)
             winutil.close_window(dlg2)
             time.sleep(1.0)
     finally:
