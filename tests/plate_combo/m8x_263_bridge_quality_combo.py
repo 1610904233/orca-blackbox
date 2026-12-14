@@ -16,7 +16,10 @@
 #   - 桥接段 = ;TYPE:Bridge；方向取长段角度众数（0° 或 180° 同向）；
 #     线距 = 桥接线法向间距中位数，与 ;WIDTH 中位数之比应 ≈1（100% 密度）；
 #   - 厚桥效应 = 组合的桥接 E/层数相对基准增加；
-#   - 30mm 上限 = 组合最长桥接线链 ≤30.5mm；长跨度若转为支撑，支撑 E 增加。
+#   - max_bridge_length 在 Support 页签（Support 类），且只在 Enable support
+#     打开后渲染；0=所有桥都需支撑，30=≤30mm 桥免支撑。组合阶段打开支撑
+#     以观察“>30mm 触发支撑”（默认预设关闭，属必要前置）。
+#   - 30mm 阈值 = 模型含 >30mm 桥段 + 组合 support 长度 > 基线。
 #
 # 录像: artifacts/shots/m8x_263_bridge_quality_combo/m8x_263_bridge_quality_combo_run.mp4
 import math
@@ -368,17 +371,24 @@ def main() -> int:
         # needs support; 30 = bridges <=30mm need none).
         pp.click_tab(session, "Support", "support")
         time.sleep(2.0)
+        # 'Max bridge length' is only rendered when support is enabled
+        # (probe 12-14: Support scan 11 after checking Enable support).
+        st_support, _ = toggle_checkbox(
+            session, lambda t: "enable support" in t)
+        print(f"{LOG} enable support={st_support}")
+        time.sleep(3.0)
         ok_ml, old_ml, new_ml = set_row_float(
             session, lambda t: "max bridge length" in t, "30", max_down=52)
         print(f"{LOG} max bridge length: {old_ml!r} -> {new_ml!r} ok={ok_ml}")
         time.sleep(2.0)
         results["5 项搭桥参数写入"] = (
             f"PASS (flow={new_bf}, dens={new_bd}, thick={st_thick}, "
-            f"angle={new_ba}, maxlen={new_ml})"
+            f"angle={new_ba}, maxlen={new_ml}, support={st_support})"
             if ok_bf and ok_bd and st_thick and ok_ba and ok_ml
+            and st_support
             else f"FAIL (flow={ok_bf}/{new_bf}, dens={ok_bd}/{new_bd}, "
                  f"thick={st_thick}, angle={ok_ba}/{new_ba}, "
-                 f"maxlen={ok_ml}/{new_ml})")
+                 f"maxlen={ok_ml}/{new_ml}, support={st_support})")
         if not results["5 项搭桥参数写入"].startswith("PASS"):
             return m7.m7_verdict(results)
 
@@ -453,6 +463,11 @@ def main() -> int:
             f"support {sup0:.1f}->{sup1:.1f})"
             if (f0.get("max_seg") or 0) > 30.0 else
             f"FAIL (max_seg={f0.get('max_seg')})")
+        results["超30mm跨度触发支撑（组合 support>0）"] = (
+            f"PASS (support {sup0:.1f}->{sup1:.1f}, layers "
+            f"{len(supl0)}->{len(supl1)})"
+            if sup1 > 0 and sup1 > sup0 else
+            f"FAIL (support {sup0:.1f}->{sup1:.1f})")
         print(f"{LOG} support delta {sup0:.1f}->{sup1:.1f}, "
               f"longest {f0.get('longest')}->{f1.get('longest')}")
 
