@@ -16,7 +16,7 @@ LOG = "[probe263]"
 
 
 def scan_tab(session, tag, max_down=42):
-    from harness import process_panel as pp
+    from harness import process_panel as pp, winutil
     pp.neutralize_focus(session)
     vp = pp.options_viewport(session)
     if not vp:
@@ -46,6 +46,12 @@ def scan_tab(session, tag, max_down=42):
         vp = pp.options_viewport(session)
         if not vp:
             break
+        # moving the cursor out first closes a hover tooltip whose window
+        # otherwise swallows the wheel (measured 12-14: scans stalled at the
+        # Bridging/Overhangs boundary with a tooltip frame visible)
+        f = pp.frect(session)
+        winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
+        time.sleep(0.12)
         pp.wheel_viewport(session, vp, 1, delta=-120)
         time.sleep(0.3)
     print(f"{LOG} {tag}: not found in {max_down} notches")
