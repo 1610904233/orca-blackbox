@@ -71,40 +71,52 @@ def parse_gcode(txt):
     return echo, layers
 
 
-def chains_of(events, types, touch=0.05):
-    """Consecutive extrusion chains of `types` (travel/other types break)."""
-    chains = []
-    cur = None
-    for ev in events:
-        if ev[0] != "ext":
-            cur = None
-            continue
-        s = ev[1]
-        if s["t"] not in types:
-            cur = None
-            continue
-        if cur is not None and math.hypot(s["x0"] - cur[-1]["x"],
-                                         s["y0"] - cur[-1]["y"]) <= touch:
-            cur.append(s)
-        else:
-            cur = [s]
-            chains.append(cur)
-    return chains
+def wall_components(events, types, min_len=0.5):
+    """Connected wall contours of `types` in one layer, ignoring print
+    order/travels: segments are unioned when they share an endpoint (within
+    0.01mm). A component with no odd-degree vertex is a closed loop; an
+    open chain has 2+ odd endpoints (a broken wall)."""
+    segs = [ev[1] for ev in events
+            if ev[0] == "ext" and ev[1]["t"] in types
+            and (ev[1]["w"] is None or ev[1]["l"] > 1e-6)]
+    parent = {}
 
+    def find(a):
+        parent.setdefault(a, a)
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
 
-def closure(chains, cl_tol=0.1, min_len=0.5):
-    tot = closed = 0
-    gaps = []
-    for c in chains:
-        length = sum(s["l"] for s in c)
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    edges = []
+    for s in segs:
+        a = (round(s["x0"], 2), round(s["y0"], 2))
+        b = (round(s["x"], 2), round(s["y"], 2))
+        if a == b:
+            continue
+        union(a, b)
+        edges.append((s, a, b))
+    comps = {}
+    for s, a, b in edges:
+        comps.setdefault(find(a), []).append((s, a, b))
+    out = []
+    for items in comps.values():
+        length = sum(s["l"] for s, _a, _b in items)
         if length < min_len:
             continue
-        tot += 1
-        gap = math.hypot(c[-1]["x"] - c[0]["x0"], c[-1]["y"] - c[0]["y0"])
-        gaps.append(gap)
-        if gap <= cl_tol:
-            closed += 1
-    return tot, closed, gaps
+        deg = Counter()
+        for _s, a, b in items:
+            deg[a] += 1
+            deg[b] += 1
+        odd = sum(1 for d in deg.values() if d % 2 == 1)
+        out.append(dict(len=length, closed=(odd == 0), odd=odd,
+                        n=len(items)))
+    return out
 
 
 def analyze(txt):
@@ -112,13 +124,13 @@ def analyze(txt):
     type_len = Counter()
     type_n = Counter()
     widths = Counter()
-    wall_widths = {"Outer wall": Counter(), "Inner wall": Counter()}
+    wall_widths = {"Outer wall": Counter(), "Inner wall": Counter(),
+                   "Overhang wall": Counter()}
     bbox = [1e9, 1e9, -1e9, -1e9]
     obox = [1e9, 1e9, -1e9, -1e9]
-    outer_chains_tot = inner_chains_tot = 0
-    outer_closed = inner_closed = 0
-    outer_chains_per_layer = []
-    inner_chains_per_layer = []
+    per_layer = []
+    tot = {t: {"comp": 0, "closed": 0, "odd": 0, "len": 0.0}
+           for t in ("Outer wall", "Inner wall", "Overhang wall")}
     zmax = 0.0
     for z, ev in sorted(layers.items()):
         for kind, *rest in ev:
@@ -143,24 +155,27 @@ def analyze(txt):
                     obox[2] = max(obox[2], s["x0"], s["x"])
                     obox[3] = max(obox[3], s["y0"], s["y"])
         zmax = max(zmax, z)
-        oc = chains_of(ev, {"Outer wall"})
-        ic = chains_of(ev, {"Inner wall"})
-        ot, ocl, _ = closure(oc)
-        it, icl, _ = closure(ic)
-        outer_chains_tot += ot
-        inner_chains_tot += it
-        outer_closed += ocl
-        inner_closed += icl
-        if ot or it:
-            outer_chains_per_layer.append((z, len(oc), ot, ocl))
-            inner_chains_per_layer.append((z, len(ic), it, icl))
+        row = {"z": z, "outer_n": 0, "outer_c": 0, "inner_n": 0,
+               "inner_c": 0, "overhang_n": 0, "overhang_c": 0}
+        for t, tag in (("Outer wall", "outer"), ("Inner wall", "inner"),
+                       ("Overhang wall", "overhang")):
+            cs = wall_components(ev, {t})
+            n = len(cs)
+            c = sum(1 for x in cs if x["closed"])
+            odd = sum(x["odd"] for x in cs)
+            d = tot[t]
+            d["comp"] += n
+            d["closed"] += c
+            d["odd"] += odd
+            d["len"] += sum(x["len"] for x in cs)
+            row[f"{tag}_n"] = n
+            row[f"{tag}_c"] = c
+        per_layer.append(row)
     return dict(
         echo=echo, layers=len(layers), zmax=zmax,
         type_len=type_len, type_n=type_n, widths=widths,
         wall_widths=wall_widths, bbox=bbox, obox=obox,
-        outer_tot=outer_chains_tot, outer_closed=outer_closed,
-        inner_tot=inner_chains_tot, inner_closed=inner_closed,
-        outer_per=outer_chains_per_layer, inner_per=inner_chains_per_layer)
+        tot=tot, per_layer=per_layer)
 
 
 def dump_stats(tag, a):
@@ -170,22 +185,33 @@ def dump_stats(tag, a):
           f"{[(t, round(v, 1), a['type_n'][t]) for t, v in a['type_len'].most_common()]}")
     print(f"{LOG} {tag} widths="
           f"{[(w, n) for w, n in a['widths'].most_common(14)]}")
-    for t in ("Outer wall", "Inner wall"):
+    for t in ("Outer wall", "Inner wall", "Overhang wall"):
         print(f"{LOG} {tag} {t} widths="
               f"{a['wall_widths'][t].most_common(10)}")
-    print(f"{LOG} {tag} closure outer={a['outer_closed']}/{a['outer_tot']} "
-          f"inner={a['inner_closed']}/{a['inner_tot']}")
-    # histogram of closed wall chains per layer
-    ic = Counter(c for _z, _n, tot, _cl in a['inner_per'] if tot)
-    oc = Counter(c for _z, _n, tot, _cl in a['outer_per'] if tot)
-    print(f"{LOG} {tag} outer chains/layer hist={oc.most_common(8)}")
-    print(f"{LOG} {tag} inner chains/layer hist={ic.most_common(12)}")
-    # sample mid layers
+    for t, d in a["tot"].items():
+        print(f"{LOG} {tag} {t} comps={d['comp']}/{d['closed']} closed "
+              f"odd={d['odd']} len={d['len']:.1f}")
+    oc = Counter(r["outer_n"] for r in a["per_layer"] if r["outer_n"])
+    ic = Counter(r["inner_n"] for r in a["per_layer"] if r["inner_n"])
+    print(f"{LOG} {tag} outer comps/layer hist={oc.most_common(8)}")
+    print(f"{LOG} {tag} inner comps/layer hist={ic.most_common(12)}")
+    # layers with a single outer contour: what inner count do they show?
+    ic1 = Counter(r["inner_n"] for r in a["per_layer"]
+                  if r["outer_n"] == 1)
+    print(f"{LOG} {tag} single-outer-layer inner comps hist="
+          f"{ic1.most_common(12)}")
+    # broken (open) components per layer
+    broken = [(r["z"], r["outer_n"] - r["outer_c"],
+               r["inner_n"] - r["inner_c"]) for r in a["per_layer"]
+              if (r["outer_n"] - r["outer_c"]
+                  or r["inner_n"] - r["inner_c"])]
+    print(f"{LOG} {tag} layers with open comps={len(broken)} "
+          f"sample={broken[:12]}")
     for z in (0.2, 0.4, 5.0, 10.0, 20.0, 30.0, 40.0):
-        o = next((x for x in a['outer_per'] if abs(x[0] - z) < 0.11), None)
-        i = next((x for x in a['inner_per'] if abs(x[0] - z) < 0.11), None)
-        if o or i:
-            print(f"{LOG} {tag} z={z} outer={o} inner={i}")
+        r = next((x for x in a["per_layer"] if abs(x["z"] - z) < 0.11),
+                 None)
+        if r:
+            print(f"{LOG} {tag} z={z} {r}")
 
 
 def add_benchy(session):
