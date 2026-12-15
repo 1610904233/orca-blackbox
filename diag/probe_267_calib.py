@@ -97,6 +97,7 @@ def analyze(txt):
     type_len = Counter()
     type_n = Counter()
     bbox = [1e9, 1e9, -1e9, -1e9]
+    obox = [1e9, 1e9, -1e9, -1e9]
     for z, segs in layers.items():
         for s in segs:
             if not s["t"]:
@@ -107,6 +108,11 @@ def analyze(txt):
             bbox[1] = min(bbox[1], s["y0"], s["y"])
             bbox[2] = max(bbox[2], s["x0"], s["x"])
             bbox[3] = max(bbox[3], s["y0"], s["y"])
+            if s["t"] == "Outer wall":
+                obox[0] = min(obox[0], s["x0"], s["x"])
+                obox[1] = min(obox[1], s["y0"], s["y"])
+                obox[2] = max(obox[2], s["x0"], s["x"])
+                obox[3] = max(obox[3], s["y0"], s["y"])
     zs = sorted(layers)
     per = []
     for z in zs:
@@ -116,14 +122,20 @@ def analyze(txt):
             if s["t"]:
                 tlen[s["t"]] += s["l"]
         per.append((z, dict(tlen), len(segs)))
-    top_z = max(zs) if zs else None
-    bot_z = min(zs) if zs else None
+    top_zs = [z for z in zs if any(s["t"] == "Top surface"
+                                  for s in layers[z])]
+    bot_zs = [z for z in zs if any(s["t"] == "Bottom surface"
+                                  for s in layers[z])]
+    top_z = max(top_zs) if top_zs else (max(zs) if zs else None)
+    bot_z = min(bot_zs) if bot_zs else (min(zs) if zs else None)
     top_segs = [s for s in layers.get(top_z, []) if s["t"]]
     bot_segs = [s for s in layers.get(bot_z, []) if s["t"]]
     top_surf = [s for s in layers.get(top_z, []) if s["t"] == "Top surface"]
     bot_surf = [s for s in layers.get(bot_z, []) if s["t"] == "Bottom surface"]
-    return dict(echo=echo, nlayers=len(layers), zmin=bot_z, zmax=top_z,
-                type_len=type_len, type_n=type_n, bbox=bbox, per=per,
+    return dict(echo=echo, nlayers=len(layers), zmin=bot_z,
+                zmax=max(zs) if zs else None,
+                type_len=type_len, type_n=type_n, bbox=bbox, obox=obox,
+                per=per,
                 top=dir_stats(top_surf or top_segs),
                 bot=dir_stats(bot_surf or bot_segs),
                 top_types={t: round(sum(s["l"] for s in top_segs
@@ -136,8 +148,12 @@ def analyze(txt):
 
 def dump_stats(tag, a):
     print(f"{LOG} {tag} echo={a['echo']}")
-    print(f"{LOG} {tag} layers={a['nlayers']} z={a['zmin']}..{a['zmax']} "
-          f"bbox={[round(x, 3) for x in a['bbox']]}")
+    print(f"{LOG} {tag} layers={a['nlayers']} top_layer_z={a['zmin']}.."
+          f"{a['zmax']} bbox={[round(x, 3) for x in a['bbox']]} "
+          f"outer_bbox={[round(x, 3) for x in a['obox']]}")
+    ow = a["obox"][2] - a["obox"][0]
+    oh = a["obox"][3] - a["obox"][1]
+    print(f"{LOG} {tag} outer_size={ow:.3f}x{oh:.3f}")
     print(f"{LOG} {tag} types="
           f"{[(t, round(v, 1), a['type_n'][t]) for t, v in a['type_len'].most_common()]}")
     print(f"{LOG} {tag} top_types={a['top_types']} top_path={a['top']}")
@@ -246,10 +262,12 @@ def popup_open(session, rect, y_row):
     from harness import export_util, mix_dialog_util as mdu, winutil
     import numpy as np
     h, cur, sx, sy = combo_hwnd_at(session, rect, y_row)
-    print(f"{LOG} combo hwnd=0x{h:x if h else 0} cur={cur!r}" if h
-          else f"{LOG} no combo hwnd at ({sx},{sy})")
-    if not h:
-        return None, None, ""
+    if h:
+        print(f"{LOG} combo hwnd=0x{h:x} cls={winutil.window_class(h)!r} "
+              f"cur={cur!r}")
+    else:
+        print(f"{LOG} no combo hwnd at ({sx},{sy})")
+        return None, None, "", []
     winutil.msg_click_screen(sx, sy, session.hwnd)
     popup = None
     for _ in range(20):
@@ -258,7 +276,7 @@ def popup_open(session, rect, y_row):
             break
     print(f"{LOG} popup={popup}")
     if not popup:
-        return h, None, cur
+        return h, None, cur, []
     pr, ph = popup[2], popup[3]
     time.sleep(0.8)
     words = []
@@ -271,7 +289,7 @@ def popup_open(session, rect, y_row):
         time.sleep(0.6)
     print(f"{LOG} popup words="
           f"{[(t, x, y) for t, x, y, ww, hh in words]}")
-    return h, popup, cur
+    return h, popup, cur, words
 
 
 def popup_click(popup, words, target_words):
@@ -380,16 +398,9 @@ def main() -> int:
             print(f"{LOG} {tag} combo row {txt!r} rect={rect} y={y_row}")
             if not y_row:
                 return False
-            h, popup, cur = popup_open(session, rect, y_row)
+            h, popup, cur, words = popup_open(session, rect, y_row)
             if not popup:
                 return False
-            # popup_open didn't return words; capture popup image again here
-            pr, ph = popup[2], popup[3]
-            w, hgt, bgra = winutil.capture_window(ph)
-            img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
-            words = mdu.ocr_words_img(img, scale=3)
-            print(f"{LOG} {tag} popup words="
-                  f"{[(t, x, y) for t, x, y, ww, hh in words]}")
             ok = False
             for tw in target_words_batch:
                 if popup_click(popup, words, tw):
