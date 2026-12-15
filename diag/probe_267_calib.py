@@ -244,18 +244,39 @@ def set_row_float(session, matcher, value):
     return bool(new and new.startswith(value)), old, new
 
 
-def combo_hwnd_at(session, rect, y_row):
+def find_combo_control(session, y_row):
+    """The actual value widget is a wxWindowNR with the current value as its
+    window text (e.g. 'Monotonic line'), centered on the OCR row."""
     from harness import process_panel as pp, winutil
     f = pp.frect(session)
-    sx = f[0] + max(rect[0] + 180, rect[2] - 30)
-    sy = f[1] + y_row
-    h = winutil.window_from_screen_point(sx, sy)
-    print(f"{LOG} value point ({sx},{sy}) hwnd={h}")
-    if not h or h == session.hwnd:
-        return None, "", sx, sy
+    best = None
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if c != "wxWindowNR" or not t.strip():
+            continue
+        if not pp.user32.IsWindowVisible(h):
+            continue
+        w, hh = r[2] - r[0], r[3] - r[1]
+        if not (100 <= w <= 220 and 14 <= hh <= 34):
+            continue
+        cy = (r[1] + r[3]) // 2 - f[1]
+        if abs(cy - y_row) <= 16 and 180 <= lx <= 380:
+            if best is None or abs(cy - y_row) < best[0]:
+                best = (abs(cy - y_row), r, h, t.strip())
+    if not best:
+        return None
+    return best[1], best[2], best[3]
+
+
+def combo_hwnd_at(session, rect, y_row):
+    from harness import winutil
+    hit = find_combo_control(session, y_row)
+    if not hit:
+        return None, "", 0, 0
+    r, h, cur = hit
+    sx, sy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     buf = ctypes.create_unicode_buffer(256)
     winutil.user32.GetWindowTextW(h, buf, 256)
-    return h, buf.value, sx, sy
+    return h, buf.value or cur, sx, sy
 
 
 def popup_open(session, rect, y_row):
@@ -264,9 +285,9 @@ def popup_open(session, rect, y_row):
     h, cur, sx, sy = combo_hwnd_at(session, rect, y_row)
     if h:
         print(f"{LOG} combo hwnd=0x{h:x} cls={winutil.window_class(h)!r} "
-              f"cur={cur!r}")
+              f"cur={cur!r} center=({sx},{sy})")
     else:
-        print(f"{LOG} no combo hwnd at ({sx},{sy})")
+        print(f"{LOG} no combo control near y={y_row}")
         return None, None, "", []
     winutil.msg_click_screen(sx, sy, session.hwnd)
     popup = None
@@ -308,7 +329,9 @@ def popup_click(popup, words, target_words):
         x0 = min(t[1] for t in toks)
         x1 = max(t[1] + t[3] for t in toks)
         cy = int(sum(cys) / len(cys))
-        winutil.msg_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + cy)
+        winutil.user32.SetCursorPos(pr[0] + (x0 + x1) // 2, pr[1] + cy)
+        time.sleep(0.15)
+        winutil.real_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + cy)
         print(f"{LOG} popup click {target_words} at "
               f"({(x0 + x1) // 2},{cy})")
         time.sleep(1.5)
@@ -409,9 +432,14 @@ def main() -> int:
                     break
             if not ok:
                 print(f"{LOG} {tag} no target in {target_words_batch}")
-                winutil.keybd_event(0x1B, 0, 0, 0)
-                winutil.keybd_event(0x1B, 0, 2, 0)
+                winutil.user32.keybd_event(0x1B, 0, 0, 0)
+                winutil.user32.keybd_event(0x1B, 0, 2, 0)
                 time.sleep(0.5)
+                return ok
+            time.sleep(1.5)
+            hit = find_combo_control(session, y_row)
+            print(f"{LOG} {tag} after click control="
+                  f"{hit[2] if hit else None!r}")
             return ok
 
         ok_tp = do_combo(lambda t: "top surface pattern" in t,
