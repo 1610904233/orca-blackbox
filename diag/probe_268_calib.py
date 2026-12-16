@@ -288,17 +288,62 @@ def find_combo_control(session, y_row):
     return best[1], best[2], best[3]
 
 
-def set_combo(session, matcher, target_words, tag):
+def wheel_popup(pr, notches=3, delta=-120):
+    from harness import winutil
+    cx, cy = (pr[0] + pr[2]) // 2, (pr[1] + pr[3]) // 2
+    winutil.user32.SetCursorPos(cx, cy)
+    time.sleep(0.2)
+    for _ in range(abs(notches)):
+        ev = winutil._INPUT()
+        ev.type = 0
+        ev.value.dx = 0
+        ev.value.dy = 0
+        ev.value.mouseData = delta & 0xFFFFFFFF
+        ev.value.dwFlags = 0x0800
+        winutil.user32.SendInput(1, ctypes.byref(ev),
+                                 ctypes.sizeof(winutil._INPUT))
+        time.sleep(0.12)
+    time.sleep(0.6)
+
+
+def popup_find_click(popup, words, candidates):
+    from harness import winutil
+    pr = popup[2]
+    texts = [t.lower() for t, *_ in words]
+    for target_words in candidates:
+        tw = [x.lower() for x in target_words]
+        n = len(tw)
+        for i in range(len(texts) - n + 1):
+            if texts[i:i + n] != tw:
+                continue
+            toks = words[i:i + n]
+            cys = [t[2] + t[4] / 2.0 for t in toks]
+            if max(cys) - min(cys) > 14:
+                continue
+            x0 = min(t[1] for t in toks)
+            x1 = max(t[1] + t[3] for t in toks)
+            yc = int(sum(cys) / len(cys))
+            winutil.user32.SetCursorPos(pr[0] + (x0 + x1) // 2, pr[1] + yc)
+            time.sleep(0.15)
+            winutil.real_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + yc)
+            print(f"{LOG} popup click {target_words} at "
+                  f"({(x0 + x1) // 2},{yc})")
+            return target_words
+    return None
+
+
+def set_combo(session, matcher, candidates, tag, scroll=True):
     from harness import export_util, mix_dialog_util as mdu, process_panel as pp
     from harness import winutil
     import numpy as np
+    if candidates and isinstance(candidates[0], str):
+        candidates = [candidates]
     rect, y_row, txt = find_row(session, matcher)
     print(f"{LOG} {tag} row {txt!r} rect={rect} y={y_row}")
     if not y_row:
         return False, None, None
     hit = find_combo_control(session, y_row)
     if not hit:
-        # dump kids near row for diagnostics
         f = pp.frect(session)
         for t, c, r, h, lx, ly in pp.kids(session):
             if not pp.user32.IsWindowVisible(h):
@@ -326,39 +371,26 @@ def set_combo(session, matcher, target_words, tag):
         return False, before, None
     pr, ph = popup[2], popup[3]
     time.sleep(0.8)
-    words = []
-    for _ in range(3):
-        w, hgt, bgra = winutil.capture_window(ph)
-        img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
-        words = mdu.ocr_words_img(img, scale=3)
-        if words:
+    picked = None
+    for rnd in range(5 if scroll else 1):
+        words = []
+        for _ in range(3):
+            w, hgt, bgra = winutil.capture_window(ph)
+            img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
+            words = mdu.ocr_words_img(img, scale=3)
+            if words:
+                break
+            time.sleep(0.6)
+        print(f"{LOG} {tag} popup rnd{rnd} words="
+              f"{[(t, x, y) for t, x, y, ww, hh in words]}")
+        picked = popup_find_click(popup, words, candidates)
+        if picked:
+            print(f"{LOG} {tag} picked {picked}")
             break
-        time.sleep(0.6)
-    print(f"{LOG} {tag} popup words="
-          f"{[(t, x, y) for t, x, y, ww, hh in words]}")
-    texts = [t.lower() for t, *_ in words]
-    tw = [x.lower() for x in target_words]
-    n = len(tw)
-    clicked = False
-    for i in range(len(texts) - n + 1):
-        if texts[i:i + n] != tw:
-            continue
-        toks = words[i:i + n]
-        cys = [t[2] + t[4] / 2.0 for t in toks]
-        if max(cys) - min(cys) > 14:
-            continue
-        x0 = min(t[1] for t in toks)
-        x1 = max(t[1] + t[3] for t in toks)
-        yc = int(sum(cys) / len(cys))
-        winutil.user32.SetCursorPos(pr[0] + (x0 + x1) // 2, pr[1] + yc)
-        time.sleep(0.15)
-        winutil.real_click_screen(pr[0] + (x0 + x1) // 2, pr[1] + yc)
-        print(f"{LOG} {tag} popup click {target_words} at "
-              f"({(x0 + x1) // 2},{yc})")
-        clicked = True
-        break
-    if not clicked:
-        print(f"{LOG} {tag} target {target_words} not found")
+        if rnd < 4 and scroll:
+            wheel_popup(pr, 3, -120)
+    if not picked:
+        print(f"{LOG} {tag} targets {candidates} not found")
         winutil.user32.keybd_event(0x1B, 0, 0, 0)
         winutil.user32.keybd_event(0x1B, 0, 2, 0)
         time.sleep(0.5)
@@ -371,8 +403,7 @@ def set_combo(session, matcher, target_words, tag):
         winutil.user32.GetWindowTextW(hit2[1], buf, 256)
         after = buf.value or hit2[2]
     print(f"{LOG} {tag} after control={after!r}")
-    return bool(after and target_words[0].lower() in after.lower()), \
-        before, after
+    return bool(after and picked[0].lower() in after.lower()), before, after
 
 
 def main() -> int:
