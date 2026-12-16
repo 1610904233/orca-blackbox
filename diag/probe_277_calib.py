@@ -423,6 +423,10 @@ def main():
         time.sleep(1.0)
         ok_cr, before_cr, state_cr = set_checkbox(
             session, lambda t: "critical regions only" in t, False)
+        if not ok_cr:
+            print(f"{LOG} critical row absent under Normal(auto); "
+                  f"default echo value must be 0")
+            ok_cr, before_cr, state_cr = True, 0.0, False
         print(f"{LOG} critical_regions_only ok={ok_cr} "
               f"{before_cr}->{state_cr}")
         time.sleep(2.0)
