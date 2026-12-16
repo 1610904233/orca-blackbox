@@ -268,6 +268,69 @@ def set_row(session, matcher, value, tag):
     return bool(new and new.startswith(value)), old, new
 
 
+def set_small_threshold(session, value="10"):
+    """'Small perimeters threshold' wraps over 2 OCR lines (Small perimeters
+    / 0 / threshold) — find the threshold word near a small/perimeter word
+    and pick the nearby Edit currently showing 0."""
+    from harness import mix_dialog_util as mdu
+    from harness import process_panel as pp, winutil
+    pp.neutralize_focus(session)
+    vp = speed_viewport(session)
+    if not vp:
+        return False, None, None
+    pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
+    time.sleep(0.8)
+    f = pp.frect(session)
+    for i in range(26):
+        _ocr_used[0] += 1
+        if _ocr_used[0] > OCR_BUDGET:
+            print(f"{LOG} OCR budget exceeded")
+            return False, None, None
+        words = pp.ocr_band(session)
+        ths = [(w, x, y + hh // 2) for w, x, y, ww, hh in words
+               if "threshold" in w.lower()]
+        smalls = [(w, x, y + hh // 2) for w, x, y, ww, hh in words
+                  if "small" in w.lower() or "perim" in w.lower()]
+        hit = None
+        for tw, tx, ty in ths:
+            for sw, sx, sy in smalls:
+                if abs(ty - sy) <= 35:
+                    hit = ((ty + sy) // 2, tw, sw, ty, sy)
+                    break
+            if hit:
+                break
+        if hit:
+            y_mid = hit[0]
+            print(f"{LOG} threshold words hit={hit}")
+            cands = []
+            for t, c, r, h, lx, ly in pp.kids(session):
+                if c != "Edit" or not pp.user32.IsWindowVisible(h):
+                    continue
+                w, hh = r[2] - r[0], r[3] - r[1]
+                if not (40 <= w <= 140 and 12 <= hh <= 26):
+                    continue
+                cy = (r[1] + r[3]) // 2 - f[1]
+                if 180 <= lx <= 340 and abs(cy - y_mid) <= 35:
+                    val = mdu.edit_value(h)
+                    cands.append((abs(cy - y_mid),
+                                  (val == "0"), r, h, val))
+                    print(f"{LOG}   cand cy={cy} val={val!r} r={r}")
+            if not cands:
+                break
+            cands.sort(key=lambda q: (not q[1], q[0]))
+            _d, _z, r, h, old = cands[0]
+            new = pp.real_edit_set(session, r, h, value)
+            pp.neutralize_focus(session)
+            print(f"{LOG} small_perimeter_threshold {old!r}->{new!r}")
+            return bool(new and new.startswith(value)), old, new
+        winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
+        time.sleep(0.1)
+        pp.wheel_viewport(session, vp, 1, delta=-120)
+        time.sleep(0.3)
+    print(f"{LOG} small_perimeter_threshold not found")
+    return False, None, None
+
+
 def main() -> int:
     import argparse
     import m7_common as m7
@@ -322,9 +385,6 @@ def main() -> int:
             ("inner_wall_speed", lambda t: "inner wall" in t, "150"),
             ("sparse_infill_speed", lambda t: "sparse infill" in t, "200"),
             ("top_surface_speed", lambda t: "top surface" in t, "120"),
-            ("small_perimeter_threshold",
-             lambda t: "threshold" in t and ("small" in t or "perim" in t),
-             "10"),
             ("small_perimeter_speed",
              lambda t: "small perimeter" in t and "threshold" not in t,
              "50"),
@@ -335,6 +395,10 @@ def main() -> int:
             print(f"{LOG} {tag} {old!r}->{new!r} ok={ok}")
             res[tag] = (ok, old, new)
             time.sleep(1.5)
+        ok, old, new = set_small_threshold(session, "10")
+        print(f"{LOG} small_perimeter_threshold {old!r}->{new!r} ok={ok}")
+        res["small_perimeter_threshold"] = (ok, old, new)
+        time.sleep(1.5)
         print(f"{LOG} ui_ok={all(v[0] for v in res.values())} res={res}")
         if not all(v[0] for v in res.values()):
             return 1
