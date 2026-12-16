@@ -282,8 +282,9 @@ def set_float_row(session, matcher, value):
 
 
 def choose_normal_auto(session):
-    from harness import process_panel as pp, winutil, export_util,         mix_dialog_util as mdu, mixing_util
+    from harness import process_panel as pp, winutil, export_util
     import numpy as np
+    import cv2
     f = pp.frect(session)
     winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
     time.sleep(0.8)
@@ -304,61 +305,41 @@ def choose_normal_auto(session):
         return False, None
     r, ch = best[1], best[2]
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-    cur_title = winutil.window_title(ch)
-    print(f"{LOG} combo initial title={cur_title!r}")
-    for attempt in range(2):
-        winutil.real_click_screen(cx, cy)
+    print(f"{LOG} combo title={winutil.window_title(ch)!r}")
+    pr = None
+    for row in range(5):
+        winutil.real_click_screen(cx, cy, hold_ms=120)
         time.sleep(1.0)
         popup = None
         for _ in range(8):
             popup = export_util.wait_popup(session.pid, timeout_s=0.5)
             if popup:
                 break
-        print(f"{LOG} type popup a{attempt}={popup}")
         if not popup:
-            return False, cur_title
-        pr, ph = popup[2], popup[3]
-        time.sleep(0.8)
-        w, hgt, bgra = winutil.capture_window(ph)
-        img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
-        words = mdu.ocr_words_img(img, scale=3)
-        rows = {}
-        for wd, x, y, ww, hh in words:
-            rows.setdefault(round(y / 10), []).append((wd, x, y, ww, hh))
-        out = []
-        for k in sorted(rows):
-            toks = sorted(rows[k], key=lambda q: q[1])
-            out.append((toks[0][2] + toks[0][4] // 2,
-                        min(t[1] for t in toks),
-                        max(t[1] + t[3] for t in toks),
-                        " ".join(t[0] for t in toks)))
-        print(f"{LOG} popup rows a{attempt}={out}")
-        hit = None
-        for y, x0, x1, txt in out:
-            low = txt.lower()
-            if "normal" in low and "auto" in low:
-                hit = (y, (x0 + x1) // 2, txt)
-                break
-        if hit is None:
-            for y, x0, x1, txt in out:
-                if "normal" in txt.lower():
-                    hit = (y, (x0 + x1) // 2, txt)
-                    break
-        if hit is None:
-            return False, cur_title
-        sx, sy = pr[0] + hit[1], pr[1] + hit[0]
-        cs = winutil.client_to_screen(ph, hit[1], hit[0])
-        print(f"{LOG} popup click direct=({sx},{sy}) client_to_screen={cs}")
-        if attempt == 0:
-            winutil.msg_click_screen(sx, sy)
-        else:
-            winutil.real_click_screen(sx, sy, hold_ms=120)
-        time.sleep(1.5)
-        cur_title = winutil.window_title(ch)
-        print(f"{LOG} title after a{attempt} click {hit[2]!r} = {cur_title!r}")
-        if "normal" in cur_title.lower():
-            return True, cur_title
-    return False, cur_title
+            print(f"{LOG} no popup row{row}")
+            return False, winutil.window_title(ch)
+        if pr is None or row == 0:
+            pr, ph = popup[2], popup[3]
+            w0, h0, bgra0 = winutil.capture_window(ph)
+            im0 = np.frombuffer(bgra0, np.uint8).reshape(h0, w0, 4)[:, :, :3]
+            out = HERE / "artifacts" / "probe277_typepopup.png"
+            cv2.imwrite(str(out), im0)
+            print(f"{LOG} popup {pr} wrote {out}")
+        time.sleep(0.6)
+        sx, sy = (pr[0] + pr[2]) // 2, pr[1] + 14 + row * 28
+        winutil.msg_click_screen(sx, sy)
+        time.sleep(1.2)
+        title = winutil.window_title(ch)
+        print(f"{LOG} row{row} msgclick=({sx},{sy}) title={title!r}")
+        if "normal" in title.lower():
+            return True, title
+        # if popup still open, dismiss with ESC before reopen
+        left = export_util.wait_popup(session.pid, timeout_s=0.2)
+        if left:
+            from harness import mix_dialog_util as mdu
+            mdu._send_keys([(0x1B, False), (0x1B, True)])
+            time.sleep(0.5)
+    return False, winutil.window_title(ch)
 
 def main():
     import argparse
