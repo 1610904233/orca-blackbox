@@ -69,23 +69,24 @@ def parse_gcode(txt):
 
 
 def f_stats(layers, z):
-    ext = defaultdict(Counter)
-    ext_len = defaultdict(Counter)
+    ext = Counter()
+    ext_len = defaultdict(float)
     trv = Counter()
-    trv_len = Counter()
+    trv_len = defaultdict(float)
     for s in layers.get(z, []):
         f = round(s["f"] or 0)
         if s["t"] == "TRAVEL":
             trv[f] += 1
             trv_len[f] += s["l"]
         else:
-            ext[(s["t"], f)][1] += 1
+            ext[(s["t"], f)] += 1
             ext_len[(s["t"], f)] += s["l"]
-    return dict(ext=sorted(((t, f, round(ext[(t, f)][1]), round(ext_len[(t, f)], 1))
+    return dict(ext=sorted(((t, f, ext[(t, f)], round(ext_len[(t, f)], 1))
                             for (t, f) in ext),
                            key=lambda q: -q[3])[:12],
                 travel=[(f, round(trv_len[f], 1), trv[f])
-                        for f, _ in trv_len.most_common(8)])
+                        for f, _ in sorted(trv_len.items(),
+                                           key=lambda kv: -kv[1])[:8]])
 
 
 def path_sig(layers):
