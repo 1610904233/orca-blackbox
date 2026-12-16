@@ -346,7 +346,9 @@ def choose_normal_auto(session):
                     break
         if hit is None:
             return False, cur_title
-        sx, sy = winutil.client_to_screen(ph, hit[1], hit[0])
+        sx, sy = pr[0] + hit[1], pr[1] + hit[0]
+        cs = winutil.client_to_screen(ph, hit[1], hit[0])
+        print(f"{LOG} popup click direct=({sx},{sy}) client_to_screen={cs}")
         if attempt == 0:
             winutil.real_click_screen(sx, sy)
         else:
