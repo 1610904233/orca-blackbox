@@ -226,7 +226,14 @@ def set_material_volumetric(session, value="15"):
     if not dlg:
         return False, None, None, None
     try:
-        M.click_advanced_right(session, dlg)
+        rows0 = M.rows_of(M.capture_words(dlg))
+        top_txt = " ".join(t for y, t in rows0 if y < 120).lower()
+        adv_on = ("multimaterial" in top_txt
+                  and "dependencies" in top_txt)
+        print(f"{LOG} mat_adv_on={adv_on}")
+        if not adv_on:
+            M.click_advanced_right(session, dlg)
+            time.sleep(1.0)
         for _ in range(6):
             M.wheel_dialog(dlg, 3, -120)
             time.sleep(0.3)
@@ -311,6 +318,7 @@ def set_printer_max_speed_x(session, pdlg, value="500"):
     if hit is None:
         return False, None, None
     old = None
+    target = None
     ox, oy = winutil.client_to_screen(pdlg, 0, 0)
     from harness import mix_dialog_util as mdu
     for k in M.all_children(pdlg):
@@ -320,9 +328,25 @@ def set_printer_max_speed_x(session, pdlg, value="500"):
         cy = (r[1] + r[3]) // 2 - oy
         if abs(cy - hit) <= 18:
             old = mdu.edit_value(k)
+            target = (k, r)
             break
-    ok = M.set_speed_edit(session, pdlg, hit, value)
-    print(f"{LOG} machine_max_speed_x old={old!r} ok={ok}")
+    if not target:
+        return False, old, value
+    k, r = target
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    winutil.real_click_with_foreground(pdlg, cx, cy)
+    time.sleep(0.4)
+    mdu._send_keys([(0x11, False), (0x41, False), (0x41, True),
+                    (0x11, True)])
+    mdu._send_keys([(0x2E, False), (0x2E, True)])
+    time.sleep(0.2)
+    mdu._send_chars(str(value))
+    time.sleep(0.3)
+    mdu._send_keys([(0x0D, False), (0x0D, True)])
+    time.sleep(0.8)
+    live = mdu.edit_value(k)
+    ok = bool(live and live.strip() == str(value))
+    print(f"{LOG} machine_max_speed_x old={old!r} live={live!r} ok={ok}")
     return ok, old, value
 
 
@@ -372,10 +396,17 @@ def main() -> int:
         print(f"{LOG} quality_tab={qtab}")
         qres = {}
         if qtab:
-            ok_lh, old_lh, new_lh = pp.set_option_float(
-                session, "Layer height", "0.20")
+            eds = pp.float_edits_in_view(session)
+            print(f"{LOG} quality floats={[(e[2], round(e[0][1])) for e in eds[:3]]}")
+            ok_lh = old_lh = new_lh = None
+            if eds:
+                old_lh = eds[0][2]
+                new_lh = pp.real_edit_set(session, eds[0][0], eds[0][1],
+                                          "0.20")
+                pp.neutralize_focus(session)
+                ok_lh = bool(new_lh and new_lh.startswith("0.2"))
             print(f"{LOG} layer_height {old_lh!r}->{new_lh!r} ok={ok_lh}")
-            qres["layer_height"] = (ok_lh, old_lh, new_lh)
+            qres["layer_height"] = (bool(ok_lh), old_lh, new_lh)
             time.sleep(1.5)
             vp = pp.options_viewport(session)
             if vp:
