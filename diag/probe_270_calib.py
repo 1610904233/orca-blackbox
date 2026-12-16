@@ -141,61 +141,61 @@ def speed_viewport(session):
     return max(cands, key=lambda rh: rh[0][1]) if cands else None
 
 
-def find_row(session, matcher, max_down=26):
-    from harness import process_panel as pp, winutil
+def top_row(session, matcher):
+    """Speed page top rows (First layer group) sit in the top band; reset
+    scroll to top and match one OCR row."""
+    from harness import process_panel as pp
     pp.neutralize_focus(session)
     vp = speed_viewport(session)
-    if not vp:
-        return None, None, ""
-    pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
-    time.sleep(0.8)
-    last_join = ""
-    f = pp.frect(session)
-    for i in range(max_down):
-        words = pp.ocr_band(session)
-        rows = {}
-        for w, x, y, ww, hh in words:
-            rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
-        for key in sorted(rows):
-            toks = sorted(rows[key], key=lambda t: t[1])
-            txt = " ".join(t[0] for t in toks)
-            if matcher(txt.lower()):
-                y_row = toks[0][2] + toks[0][4] // 2
-                rect = (toks[0][1], toks[0][2],
-                        toks[-1][1] + toks[-1][3],
-                        toks[-1][2] + toks[-1][4])
-                return rect, y_row, txt
-        join = " ".join(w for w, *_ in words)
-        if join != last_join:
-            print(f"{LOG} scan[{i}] {join[:130]!r}")
-            last_join = join
-        vp = speed_viewport(session)
-        if not vp:
-            break
-        winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
-        time.sleep(0.1)
-        pp.wheel_viewport(session, vp, 1, delta=-120)
-        time.sleep(0.3)
+    if vp:
+        pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
+        time.sleep(0.8)
+    words = pp.ocr_band(session)
+    rows = {}
+    for w, x, y, ww, hh in words:
+        rows.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
+    for key in sorted(rows):
+        toks = sorted(rows[key], key=lambda t: t[1])
+        txt = " ".join(t[0] for t in toks)
+        if matcher(txt.lower()):
+            y_row = toks[0][2] + toks[0][4] // 2
+            rect = (toks[0][1], toks[0][2],
+                    toks[-1][1] + toks[-1][3],
+                    toks[-1][2] + toks[-1][4])
+            return rect, y_row, txt
+    print(f"{LOG} top_row miss; words="
+          f"{[(w, x, y) for w, x, y, ww, hh in words]}")
     return None, None, ""
+
+
+def edit_near_row(session, y_row, tol=30):
+    from harness import process_panel as pp
+    f = pp.frect(session)
+    best = None
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if c != "Edit" or not pp.user32.IsWindowVisible(h):
+            continue
+        w, hh = r[2] - r[0], r[3] - r[1]
+        if not (40 <= w <= 140 and 12 <= hh <= 26):
+            continue
+        cy = (r[1] + r[3]) // 2 - f[1]
+        if abs(cy - y_row) <= tol and 180 <= lx <= 340:
+            if best is None or abs(cy - y_row) < best[0]:
+                best = (abs(cy - y_row), r, h, cy)
+    return (best[1], best[2]) if best else (None, None)
 
 
 def set_row_float(session, matcher, value):
     from harness import mix_dialog_util as mdu
     from harness import process_panel as pp
-    rect, y_row, txt = find_row(session, matcher)
+    rect, y_row, txt = top_row(session, matcher)
     print(f"{LOG} float row {txt!r} rect={rect} y={y_row}")
     if not y_row:
         return False, None, None
-    hit = pp.option_edit_at(session, y_row)
-    if not hit:
-        for dy in (10, -10, 14, -14):
-            hit = pp.option_edit_at(session, y_row + dy)
-            if hit:
-                print(f"{LOG} edit via y+{dy}")
-                break
-    if not hit:
+    r, h = edit_near_row(session, y_row)
+    if not h:
+        print(f"{LOG} no edit near y={y_row}")
         return False, None, None
-    r, h = hit
     old = mdu.edit_value(h)
     new = pp.real_edit_set(session, r, h, value)
     pp.neutralize_focus(session)
