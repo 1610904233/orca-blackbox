@@ -298,11 +298,12 @@ def open_printer_motion(session):
     print(f"{LOG} printer tab words="
           f"{[(wd, round(x), round(y)) for wd, x, y, ww, hh in words if 45 <= y <= 90]}")
     for wd, x, y, ww, hh in words:
-        if 45 <= y <= 90 and "motion" in wd.lower():
+        if 45 <= y <= 90 and ("motion" in wd.lower()
+                              or wd.strip().upper() == "M"):
             sx, sy = winutil.client_to_screen(pdlg, x + ww // 2, y + hh // 2)
             winutil.real_click_screen(sx, sy)
             time.sleep(1.5)
-            print(f"{LOG} clicked Motion @({sx},{sy})")
+            print(f"{LOG} clicked Motion tab word={wd!r} @({sx},{sy})")
             return pdlg
     return pdlg
 
