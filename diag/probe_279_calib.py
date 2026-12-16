@@ -428,6 +428,14 @@ def report_gcode(txt, tag):
     g = parse_gcode(txt)
     print(f"{LOG} {tag} echo="
           f"{ {k: g['echo'].get(k) for k in KEYS} }")
+    for k in ("change_filament_gcode", "retract_length_toolchange",
+              "filament_retract_length_toolchange",
+              "filament_toolchange_delay", "machine_tool_change_time",
+              "tool_change_temprature_wait", "filament_retract_length",
+              "retract_length", "retract_before_wipe", "z_hop"):
+        v = g["echo_all"].get(k)
+        if v is not None:
+            print(f"{LOG} {tag} cfg {k} = {str(v)[:700]!r}")
     print(f"{LOG} {tag} types={g['type_set']}")
     print(f"{LOG} {tag} type_tools="
           f"{ {t: {k: round(v, 1) for k, v in d.items()} for t, d in g['type_tool'].items()} }")
@@ -496,7 +504,7 @@ def main():
             ("support/raft" in t and "base" in t)
         iface_matcher = lambda t: ("raft interface" in t) or \
             ("support/raft" in t and "interface" in t)
-        r_base = select_support_filament_row(session, base_matcher, 1, "base")
+        r_base = select_support_filament_row(session, base_matcher, 2, "base")
         print(f"{LOG} base result={r_base}")
         time.sleep(1.5)
         r_iface = select_support_filament_row(session, iface_matcher, 0, "iface")
