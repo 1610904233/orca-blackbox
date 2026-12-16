@@ -338,14 +338,84 @@ def delete_slot_via_menu(session, slot):
     return True
 
 
+def find_filaments_header_btns(session):
+    from harness import process_panel as pp, winutil
+    y0 = None
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if c == "Static" and t.strip() == "Filaments" \
+                and winutil.user32.IsWindowVisible(h):
+            y0 = (r[1] + r[3]) / 2 - pp.frect(session)[1]
+            break
+    if y0 is None:
+        return []
+    btns = []
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if c != "Button" or not winutil.user32.IsWindowVisible(h):
+            continue
+        w, hh = r[2] - r[0], r[3] - r[1]
+        cy = (r[1] + r[3]) / 2 - pp.frect(session)[1]
+        if abs(cy - y0) <= 16 and 330 <= lx <= 420 \
+                and 10 <= w <= 24 and 12 <= hh <= 30:
+            btns.append((lx, r, h))
+    btns.sort()
+    print(f"{LOG} filaments_header_btns={[(x, r) for x, r, _h in btns]}")
+    return btns
+
+
+def remove_last_filament(session):
+    from harness import winutil
+    before = slot_summary(session)
+    n = len(before)
+    if n <= 1:
+        return False
+    btns = find_filaments_header_btns(session)
+    chosen = None
+    for lx, r, h in btns:
+        cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        tip, _tips = hover_tip(session, cx, cy)
+        print(f"{LOG} filaments hdr lx={lx} tip={tip[:90]!r}")
+        winutil.user32.SetCursorPos(pp_frect_right(session), pp_frect_bottom(session))
+        time.sleep(0.2)
+        if "remove" in tip.lower():
+            chosen = (r, h)
+    if chosen is None and len(btns) >= 2:
+        chosen = (btns[1][1], btns[1][2])
+    if chosen is None:
+        return False
+    r, h = chosen
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    winutil.user32.SetCursorPos(cx, cy)
+    time.sleep(0.2)
+    winutil.real_click_screen(cx, cy, hold_ms=120)
+    time.sleep(1.3)
+    after = slot_summary(session)
+    print(f"{LOG} remove_last_filament {n}->{len(after)} chosen={r}")
+    return len(after) < n
+
+
+def pp_frect_right(session):
+    from harness import process_panel as pp
+    f = pp.frect(session)
+    return f[0] + 1200
+
+
+def pp_frect_bottom(session):
+    from harness import process_panel as pp
+    f = pp.frect(session)
+    return f[1] + 500
+
+
 def ensure_two_filaments(session):
-    slots = try_filament_header_controls(session)
-    print(f"{LOG} after header controls slots={[s['slot'] for s in slots]}")
+    slots = slot_summary(session)
+    print(f"{LOG} ensure_two_filaments start slots={[s['slot'] for s in slots]}")
     for _ in range(4):
+        slots = slot_summary(session)
         if len(slots) <= 2:
             break
+        if remove_last_filament(session):
+            continue
         victim = max(s["slot"] for s in slots)
-        print(f"{LOG} deleting slot {victim} via '...' menu")
+        print(f"{LOG} fallback: deleting slot {victim} via '...' menu")
         ok = delete_slot_via_menu(session, victim)
         time.sleep(1.5)
         slots = slot_summary(session)
@@ -645,7 +715,6 @@ def parse_gcode(txt):
     type_set = set()
     type_len = defaultdict(float)
     type_tool = defaultdict(lambda: defaultdict(float))
-    type_tool_len = defaultdict(lambda: defaultdict(float))
     retracts = []
     tool_lines = []
     tower_hits = []
@@ -707,7 +776,6 @@ def parse_gcode(txt):
             key_tool = cur_tool if cur_tool is not None else -1
             type_len[cur_type] += l
             type_tool[cur_type][key_tool] += l
-            type_tool_len[(cur_type, key_tool)] += l
         x, y = nx, ny
     # tool change neighborhoods
     neigh = {}
