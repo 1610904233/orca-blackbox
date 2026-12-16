@@ -484,23 +484,26 @@ def main() -> int:
         arc_ok = (arc_dom[0] == 1200 and arc_dom[1] >= 130
                   and sum(arcs.values()) - arc_dom[1] <= 5)
         pz_ok = set(pz) == {1200} and sum(pz.values()) > 100
+        pz_s = {k: round(v, 1) for k, v in pz.items()}
         results["G3/纯Z空驶F≈1200"] = (
-            f"PASS (arcs={ {{k: v for k, v in sorted(arcs.items())}} }, "
-            f"pureZ={ {k: round(v, 1) for k, v in pz.items()} }, "
+            f"PASS (arcs={dict(sorted(arcs.items()))}, "
+            f"pureZ={pz_s}, "
             f"pureZ_n={sum(tr['purez_counts'].values())})"
             if arc_ok and pz_ok else
-            f"FAIL (arcs={arcs}, pureZ={ {k: round(v, 1) for k, v in pz.items()} })")
+            f"FAIL (arcs={arcs}, pureZ={pz_s})")
 
         diag = tr["diag"]
         dvals = sorted(diag)
         diag_ok = (bool(diag) and max(dvals) == 18000
                    and min(dvals) >= 2400 and min(dvals) <= 2500
                    and len(dvals) >= 3)
+        diag_s = {k: round(v, 1) for k, v in sorted(diag.items())}
+        diag0_s = {k: round(v, 1) for k, v in
+                   sorted(a0["travel"]["diag"].items())}
         results["XY+Z斜向空驶F≈2408~18000"] = (
-            f"PASS (combo Fs={ {k: round(v, 1) for k, v in sorted(diag.items())} }, "
-            f"baseline Fs={ {k: round(v, 1) for k, v in sorted(a0['travel']['diag'].items())} })"
+            f"PASS (combo Fs={diag_s}, baseline Fs={diag0_s})"
             if diag_ok else
-            f"FAIL (diag={ {k: round(v, 1) for k, v in diag.items()} })")
+            f"FAIL (diag={diag_s})")
 
         sg0 = geom_sig(a0["layers"])
         sg1 = geom_sig(a1["layers"])
