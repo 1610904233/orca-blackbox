@@ -282,9 +282,7 @@ def set_float_row(session, matcher, value):
 
 
 def choose_normal_auto(session):
-    from harness import process_panel as pp, winutil, export_util
-    import numpy as np
-    import cv2
+    from harness import process_panel as pp, winutil, export_util,         mix_dialog_util as mdu
     f = pp.frect(session)
     winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
     time.sleep(0.8)
@@ -306,8 +304,7 @@ def choose_normal_auto(session):
     r, ch = best[1], best[2]
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     print(f"{LOG} combo title={winutil.window_title(ch)!r}")
-    pr = None
-    for row in range(5):
+    for attempt in range(2):
         winutil.real_click_screen(cx, cy, hold_ms=120)
         time.sleep(1.0)
         popup = None
@@ -315,28 +312,27 @@ def choose_normal_auto(session):
             popup = export_util.wait_popup(session.pid, timeout_s=0.5)
             if popup:
                 break
+        print(f"{LOG} popup a{attempt}={popup}")
         if not popup:
-            print(f"{LOG} no popup row{row}")
             return False, winutil.window_title(ch)
-        if pr is None or row == 0:
-            pr, ph = popup[2], popup[3]
-            w0, h0, bgra0 = winutil.capture_window(ph)
-            im0 = np.frombuffer(bgra0, np.uint8).reshape(h0, w0, 4)[:, :, :3]
-            out = HERE / "artifacts" / "probe277_typepopup.png"
-            cv2.imwrite(str(out), im0)
-            print(f"{LOG} popup {pr} wrote {out}")
-        time.sleep(0.6)
-        sx, sy = (pr[0] + pr[2]) // 2, pr[1] + 14 + row * 28
-        winutil.msg_click_screen(sx, sy)
-        time.sleep(1.2)
+        pr = popup[2]
+        time.sleep(0.7)
+        if attempt == 0:
+            sx, sy = (pr[0] + pr[2]) // 2, pr[1] + 14
+            print(f"{LOG} click Normal(auto) top row @({sx},{sy})")
+            winutil.real_click_screen(sx, sy, hold_ms=150)
+        else:
+            # keyboard: current is Tree(auto); UP -> Normal(auto), ENTER
+            mdu._send_keys([(0x26, False), (0x26, True)])
+            time.sleep(0.3)
+            mdu._send_keys([(0x0D, False), (0x0D, True)])
+        time.sleep(1.3)
         title = winutil.window_title(ch)
-        print(f"{LOG} row{row} msgclick=({sx},{sy}) title={title!r}")
+        print(f"{LOG} title after a{attempt}={title!r}")
         if "normal" in title.lower():
             return True, title
-        # if popup still open, dismiss with ESC before reopen
         left = export_util.wait_popup(session.pid, timeout_s=0.2)
         if left:
-            from harness import mix_dialog_util as mdu
             mdu._send_keys([(0x1B, False), (0x1B, True)])
             time.sleep(0.5)
     return False, winutil.window_title(ch)
