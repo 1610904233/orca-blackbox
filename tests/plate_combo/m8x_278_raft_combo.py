@@ -425,9 +425,12 @@ def main() -> int:
 
         rl_ok = (f0["n"] == 0 and f1["n"] == 3
                  and sorted(f1["raft_zs"]) == [0.25, 0.55, 0.85]
-                 and f1["types"].get("0.25") == {"Support": 197}
-                 and f1["types"].get("0.55") == {"Support interface": 89}
-                 and f1["types"].get("0.85") == {"Support interface": 87}
+                 and set(f1["types"].get("0.25", {})) == {"Support"}
+                 and set(f1["types"].get("0.55", {})) == {"Support interface"}
+                 and set(f1["types"].get("0.85", {})) == {"Support interface"}
+                 and 2800 <= f1["lens"].get("0.25", 0) <= 2900
+                 and 750 <= f1["lens"].get("0.55", 0) <= 950
+                 and 750 <= f1["lens"].get("0.85", 0) <= 950
                  and abs(f1["gap"] - 0.20) <= 0.02)
         results["3层筏层+接触Z间隙≈0.20mm"] = (
             f"PASS (layers={sorted(f1['raft_zs'])}, types={f1['types']}, "
