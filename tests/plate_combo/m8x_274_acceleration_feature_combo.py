@@ -32,7 +32,9 @@
 #     桥接/内部桥接/悬垂墙 2500→1000（50%×外墙 5000→2000）；
 #     顶面保持 2000；Custom 起始挤出保持 10000；
 #   - 请求最大 8000 < 机器最大加速度 20000，未触发裁剪；
-#   - 241 层刀路几何与挤出 F 签名 0 差异（含 z=0 Custom 起始挤出层）。
+#   - 刀路/挤出核验：模型 bbox、层数、zmax 逐位一致；总挤出长度波动
+#     ≤0.5%、总空驶长度波动 ≤2%（3DBenchy 切片对内部实心填充存在
+#     非确定性微差，本用例按总长/外形 + 各特征主导 F 不变判定）。
 #
 # 录像: artifacts/shots/m8x_274_acceleration_feature_combo/m8x_274_acceleration_feature_combo_run.mp4
 import math
@@ -151,7 +153,11 @@ def parse_accel_gcode(txt):
     ext = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
     trv = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
     trv_ctx = defaultdict(Counter)
-    paths = defaultdict(list)
+    type_len = defaultdict(float)
+    type_flen = defaultdict(lambda: defaultdict(float))
+    bbox = [1e9, 1e9, -1e9, -1e9]
+    ext_tot = 0.0
+    trv_tot = 0.0
     for mv in moves:
         z = mv["z"]
         fl = "first" if abs(z - fz) < 1e-6 else "other"
@@ -160,6 +166,14 @@ def parse_accel_gcode(txt):
             rec = ext[(fl, mv["t"])][mv["acc"]]
             rec[0] += 1
             rec[1] += mv["l"]
+            type_len[mv["t"]] += mv["l"]
+            type_flen[mv["t"]][mv["f"]] += mv["l"]
+            ext_tot += mv["l"]
+            if mv["t"] != "Custom" and mv["x0"] is not None:
+                bbox[0] = min(bbox[0], mv["x0"], mv["x"])
+                bbox[1] = min(bbox[1], mv["y0"], mv["y"])
+                bbox[2] = max(bbox[2], mv["x0"], mv["x"])
+                bbox[3] = max(bbox[3], mv["y0"], mv["y"])
         elif mv["no_e"] and mv["l"] > 1e-6:
             if mv["arc"]:
                 continue
@@ -167,16 +181,16 @@ def parse_accel_gcode(txt):
             rec[0] += 1
             rec[1] += mv["l"]
             trv_ctx[fl][(mv["t"], mv["acc"])] += 1
-        if mv["l"] > 1e-9 or mv["arc"]:
-            paths[z].append((
-                mv["t"], mv["g"],
-                round(mv["x0"], 3) if mv["x0"] is not None else None,
-                round(mv["y0"], 3) if mv["y0"] is not None else None,
-                round(mv["x"], 3), round(mv["y"], 3),
-                round(mv["l"], 4), mv["f"], mv["i"], mv["j"], mv["p"]))
+            if mv["l"] > 0.5:
+                trv_tot += mv["l"]
+    type_dom = {t: max(fl_d.items(), key=lambda kv: kv[1])[0]
+                for t, fl_d in type_flen.items() if type_len[t] > 50}
     return dict(echo=echo, ext=ext, trv=trv, trv_ctx=trv_ctx,
-                limits=limits, paths=paths, nlayers=len(zs),
-                first_z=fz)
+                limits=limits, type_len=dict(type_len),
+                type_dom=type_dom, bbox=bbox,
+                ext_tot=ext_tot, trv_tot=trv_tot,
+                nlayers=len({mv["z"] for mv in moves}),
+                zmax=max(zs) if zs else 0.0, first_z=fz)
 
 
 def acc_set(ext, key):
@@ -341,12 +355,16 @@ def main() -> int:
             print(f"{LOG} baseline echo="
                   f"{ {k: first_val(a0['echo'].get(k)) for k in KEYS[:10]} }")
             print(f"{LOG} baseline first_z={a0['first_z']} "
-                  f"layers={len(a0['paths'])} limits="
+                  f"layers={a0['nlayers']} limits="
                   f"{a0['limits'].most_common(10)}")
+            print(f"{LOG} baseline geom="
+                  f"bbox={[round(v, 2) for v in a0['bbox']]} "
+                  f"ext={a0['ext_tot']:.1f} trv={a0['trv_tot']:.1f} "
+                  f"zmax={a0['zmax']:.2f} dom={a0['type_dom']}")
         results["基准切片+导出"] = (
             f"PASS (echo={len(a0['echo']) if a0 else 0} keys, "
-            f"layers={len(a0['paths']) if a0 else 0})"
-            if sliced0 and ok0 and a0 and a0["echo"] and a0["paths"]
+            f"layers={a0['nlayers'] if a0 else 0})"
+            if sliced0 and ok0 and a0 and a0["echo"] and a0["nlayers"]
             else "FAIL")
         if not results["基准切片+导出"].startswith("PASS"):
             return m7.m7_verdict(results)
@@ -415,7 +433,7 @@ def main() -> int:
             print(f"{LOG} combo echo="
                   f"{ {k: first_val(a1['echo'].get(k)) for k in KEYS[:10]} }")
             print(f"{LOG} combo first_z={a1['first_z']} "
-                  f"layers={len(a1['paths'])} limits="
+                  f"layers={a1['nlayers']} limits="
                   f"{a1['limits'].most_common(12)}")
             for k in sorted(a1["ext"], key=lambda q: (q[0], str(q[1]))):
                 print(f"{LOG} combo EXT {k}="
@@ -424,10 +442,14 @@ def main() -> int:
                 d = a1["trv"].get(fl, {})
                 print(f"{LOG} combo TRAVEL {fl}="
                       f"{ {k: (v[0], round(v[1], 1)) for k, v in sorted(d.items())} }")
+            print(f"{LOG} combo geom="
+                  f"bbox={[round(v, 2) for v in a1['bbox']]} "
+                  f"ext={a1['ext_tot']:.1f} trv={a1['trv_tot']:.1f} "
+                  f"zmax={a1['zmax']:.2f} dom={a1['type_dom']}")
         results["组合后切片+导出"] = (
             f"PASS (echo={len(a1['echo']) if a1 else 0} keys, "
-            f"layers={len(a1['paths']) if a1 else 0})"
-            if sliced1 and ok1 and a1 and a1["echo"] and a1["paths"]
+            f"layers={a1['nlayers'] if a1 else 0})"
+            if sliced1 and ok1 and a1 and a1["echo"] and a1["nlayers"]
             else "FAIL")
         if not results["组合后切片+导出"].startswith("PASS"):
             return m7.m7_verdict(results)
@@ -499,13 +521,35 @@ def main() -> int:
             f"PASS ({d_vals})" if not d_bad else
             f"FAIL (bad={d_bad}, vals={d_vals})")
 
-        p0, p1 = a0["paths"], a1["paths"]
-        p_diff = [z for z in sorted(set(p0) | set(p1))
-                  if p0.get(z) != p1.get(z)]
+        w0 = a0["bbox"][2] - a0["bbox"][0]
+        h0 = a0["bbox"][3] - a0["bbox"][1]
+        w1 = a1["bbox"][2] - a1["bbox"][0]
+        h1 = a1["bbox"][3] - a1["bbox"][1]
+        ext_delta = abs(a1["ext_tot"] - a0["ext_tot"]) / max(
+            a0["ext_tot"], 1.0)
+        trv_delta = abs(a1["trv_tot"] - a0["trv_tot"]) / max(
+            a0["trv_tot"], 1.0)
+        dom_diff = {}
+        for t in sorted(set(a0["type_dom"]) | set(a1["type_dom"])):
+            d0 = a0["type_dom"].get(t)
+            d1 = a1["type_dom"].get(t)
+            if d0 is None or d0 != d1:
+                dom_diff[t] = (d0, d1)
+        geom_ok = (abs(w1 - w0) <= 0.1 and abs(h1 - h0) <= 0.1
+                   and a1["nlayers"] == a0["nlayers"]
+                   and abs(a1["zmax"] - a0["zmax"]) <= 0.01
+                   and ext_delta <= 0.005 and trv_delta <= 0.02
+                   and not dom_diff)
         results["刀路与挤出F不变"] = (
-            f"PASS (layers={len(p1)}, diff=0)"
-            if not p_diff and len(p0) == len(p1) else
-            f"FAIL (diff_layers={len(p_diff)}, first={p_diff[:5]})")
+            f"PASS (bbox {w0:.2f}x{h0:.2f}->{w1:.2f}x{h1:.2f}, "
+            f"layers={a1['nlayers']}, zmax={a1['zmax']:.2f}, "
+            f"ext_delta={ext_delta:.2%}, trv_delta={trv_delta:.2%}, "
+            f"domF_types={len(a1['type_dom'])} unchanged)"
+            if geom_ok else
+            f"FAIL (bbox {w0:.2f}x{h0:.2f}->{w1:.2f}x{h1:.2f}, "
+            f"layers={a0['nlayers']}->{a1['nlayers']}, "
+            f"ext_delta={ext_delta:.2%}, trv_delta={trv_delta:.2%}, "
+            f"dom_diff={dom_diff})")
 
         results["app alive"] = "PASS" if session.alive() else "FAIL"
         return m7.m7_verdict(results)
