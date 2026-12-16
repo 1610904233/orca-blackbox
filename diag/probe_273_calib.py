@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # probe_273_calib.py — calibrate #273 (Cube x2; Speed > Travel speed 500->300):
-# baseline slice/export, clone cube to 2 objects, set travel_speed=300 via UI,
-# reslice and compare per-layer travel/extrusion F + path geometry.
+# clone cube to 2 objects, baseline slice/export, back to Process->Global,
+# set travel_speed=300 via UI, reslice and compare travel/extrusion F + path.
 import math
 import re
 import sys
@@ -63,22 +63,22 @@ def parse_gcode(txt):
             continue
         l = math.hypot(nx - x, ny - y) if x is not None else 0.0
         ext = me is not None and float(me.group(1)) > 0
+        t = cur_type if ext else ("TRAVEL" if me is None else "RETRACT")
         layers[cur_z].append(dict(x0=x, y0=y, x=nx, y=ny, l=l,
-                                  t=cur_type if ext else "TRAVEL",
-                                  ext=ext, f=round(f_now or 0)))
+                                  t=t, ext=ext, f=round(f_now or 0)))
         x, y = nx, ny
     return echo, layers
 
 
-def f_hist(segs, only_ext, min_len=0.5):
+def f_hist(segs, kind, min_len=0.5):
     d = defaultdict(float)
     c = Counter()
     for s in segs:
         if s["l"] < min_len:
             continue
-        if only_ext and not s["ext"]:
+        if kind == "ext" and not s["ext"]:
             continue
-        if not only_ext and s["ext"]:
+        if kind == "travel" and s["t"] != "TRAVEL":
             continue
         d[s["f"]] += s["l"]
         c[s["f"]] += 1
@@ -95,14 +95,14 @@ def summarize(txt, tag):
     zs = sorted(layers)
     print(f"{LOG} {tag} layers={len(zs)} z0..z3={zs[:4]}")
     for z in zs[:4]:
-        th, tc, tt, _ = f_hist(layers[z], only_ext=False)
-        eh, ec, et, _ = f_hist(layers[z], only_ext=True)
+        th, tc, tt, _ = f_hist(layers[z], "travel", min_len=0.5)
+        eh, ec, et, _ = f_hist(layers[z], "ext", min_len=0.5)
         print(f"{LOG} {tag} z={z} travel top={th} tot={tt}")
         print(f"{LOG} {tag} z={z} ext top={eh[:3]} tot={et}")
-    # aggregate non-first layers
     fz = None
     for z in zs:
-        if any(s["ext"] and s["t"] in ("Outer wall", "Inner wall") for s in layers[z]):
+        if any(s["ext"] and s["t"] in ("Outer wall", "Inner wall")
+               for s in layers[z]):
             fz = z
             break
     nonfirst_trv = []
@@ -110,16 +110,17 @@ def summarize(txt, tag):
     for z in zs:
         if fz is not None and z <= fz + 1e-6:
             continue
-        nonfirst_trv += [s for s in layers[z] if not s["ext"]]
+        nonfirst_trv += [s for s in layers[z] if s["t"] == "TRAVEL"]
         nonfirst_ext += [s for s in layers[z] if s["ext"]]
-    th, tc, tt, td = f_hist(nonfirst_trv, only_ext=False, min_len=0.5)
+    th, tc, tt, td = f_hist(nonfirst_trv, "travel", min_len=0.5)
     print(f"{LOG} {tag} nonfirst travel top={th} tot={tt} nF={len(td)}")
     per_layer_dom = []
     bad_layers = []
     for z in zs:
         if fz is not None and z <= fz + 1e-6:
             continue
-        trv = [s for s in layers[z] if not s["ext"] and s["l"] >= 0.5]
+        trv = [s for s in layers[z]
+               if s["t"] == "TRAVEL" and s["l"] >= 0.5]
         c = defaultdict(float)
         for s in trv:
             c[s["f"]] += s["l"]
@@ -131,7 +132,7 @@ def summarize(txt, tag):
             bad_layers.append((z, dom[0], round(dom[1], 1)))
     print(f"{LOG} {tag} nonfirst per-layer travel dom first5={per_layer_dom[:5]} "
           f"bad_dom={bad_layers[:10]} nbad={len(bad_layers)}")
-    eh, ec, et, _ = f_hist(nonfirst_ext, only_ext=True, min_len=0.5)
+    eh, ec, et, _ = f_hist(nonfirst_ext, "ext", min_len=0.5)
     print(f"{LOG} {tag} nonfirst ext top={eh[:4]} tot={et}")
     type_len = Counter()
     for s in nonfirst_ext:
@@ -141,23 +142,28 @@ def summarize(txt, tag):
     return dict(echo=echo, layers=layers, fz=fz, zs=zs)
 
 
-def sig(layers, speedless=True):
-    out = {}
-    for z, segs in layers.items():
-        out[round(z, 3)] = tuple(
-            (s["t"], "T" if s["ext"] else "N",
-             round(s["x0"], 3), round(s["y0"], 3),
-             round(s["x"], 3), round(s["y"], 3),
-             round(s["l"], 4))
-            for s in segs if s["l"] > 1e-9)
-    return out
+def geom_sig(layers):
+    return {round(z, 3): tuple(
+        (s["t"], round(s["x0"], 3), round(s["y0"], 3),
+         round(s["x"], 3), round(s["y"], 3), round(s["l"], 4))
+        for s in segs if s["l"] > 1e-9)
+        for z, segs in layers.items()}
 
 
-def speed_sig(layers):
-    return {round(z, 3): tuple((s["t"], "T" if s["ext"] else "N", s["f"],
-                                round(s["l"], 3))
-                               for s in segs if s["l"] > 0.5)
-            for z, segs in layers.items()}
+def kind_speed_diff(a0, a1, pred, min_len=0.5):
+    diff = []
+    for z in sorted(set(a0["zs"]) | set(a1["zs"])):
+        l0 = [(s["t"], s["f"], round(s["l"], 3))
+              for s in a0["layers"].get(z, [])
+              if pred(s) and s["l"] >= min_len]
+        l1 = [(s["t"], s["f"], round(s["l"], 3))
+              for s in a1["layers"].get(z, [])
+              if pred(s) and s["l"] >= min_len]
+        if l0 != l1:
+            sr0 = sorted(set(f for _t, f, _l in l0))
+            sr1 = sorted(set(f for _t, f, _l in l1))
+            diff.append((z, len(l0), len(l1), sr0[:8], sr1[:8]))
+    return diff
 
 
 def add_cube(session):
@@ -297,6 +303,7 @@ def main() -> int:
     import argparse
     import m7_common as m7
     import m8x_238_export_gcode_gate as c238
+    import m8x_254_layer_height_combo as c254
     from m2_slice_chain import wait_slicing_done
     from m3_common import (add_common_args, boot_session, export_and_check,
                            slice_and_wait)
@@ -320,6 +327,10 @@ def main() -> int:
 
         print(f"{LOG} switch prepare={c238.switch_to_prepare(session)}")
         time.sleep(2.0)
+        try:
+            print(f"{LOG} back_to_global={c254.back_to_global(session)}")
+        except Exception as ex:
+            print(f"{LOG} back_to_global err={ex!r}")
         ok_adv = False
         try:
             ok_adv = c266.open_strength_page(session)
@@ -329,12 +340,12 @@ def main() -> int:
         print(f"{LOG} adv={ok_adv} speed_tab={ok_speed}")
         if not ok_speed:
             return 1
-        # dump travel bands for diagnosis
         pp_mod = __import__("harness.process_panel", fromlist=["x"])
         pp_mod.neutralize_focus(session)
         vp = speed_viewport(session)
         if vp:
-            pp_mod.wheel_viewport(session, vp, pp_mod.RESET_WHEEL_NOTCHES, delta=120)
+            pp_mod.wheel_viewport(session, vp, pp_mod.RESET_WHEEL_NOTCHES,
+                                  delta=120)
             time.sleep(0.8)
         for k in range(8):
             words = pp_mod.ocr_band(session)
@@ -374,37 +385,29 @@ def main() -> int:
         print(f"{LOG} combo slice={sliced1} export={ok1}")
         if ok1 and a0:
             a1 = summarize(g1.read_text(errors="replace"), "combo")
-            s0, s1 = sig(a0["layers"]), sig(a1["layers"])
+            s0, s1 = geom_sig(a0["layers"]), geom_sig(a1["layers"])
             diff_layers = [z for z in sorted(set(s0) | set(s1))
                            if s0.get(z) != s1.get(z)]
             print(f"{LOG} geom diff layers={len(diff_layers)} "
-                  f"first={diff_layers[:5]} total_layers={len(s0)}/{len(s1)}")
-            sp0, sp1 = speed_sig(a0["layers"]), speed_sig(a1["layers"])
-            sp_diff = [z for z in sorted(set(sp0) | set(sp1))
-                       if sp0.get(z) != sp1.get(z)]
-            print(f"{LOG} speed sig diff layers={len(sp_diff)} "
-                  f"first={sp_diff[:5]}")
-            # classify differences: extrusion vs travel
-            ext_diff = []
-            trv_diff = []
-            for z in sp_diff:
-                x0 = sp0.get(z, ())
-                x1 = sp1.get(z, ())
-                if len(x0) != len(x1):
-                    ext_diff.append((z, "len", len(x0), len(x1)))
+                  f"first={diff_layers[:8]} total_layers={len(s0)}/{len(s1)}")
+            for tag, pred in (
+                    ("ext", lambda s: s["ext"]),
+                    ("travel", lambda s: s["t"] == "TRAVEL"),
+                    ("retract", lambda s: s["t"] == "RETRACT")):
+                diffs = kind_speed_diff(a0, a1, pred)
+                print(f"{LOG} {tag} speed diff layers={len(diffs)} "
+                      f"first={diffs[:5]}")
+            # count all non-first travel F values (no min_len) by length
+            nf = []
+            for z, segs in a1["layers"].items():
+                if a1["fz"] is not None and z <= a1["fz"] + 1e-6:
                     continue
-                bad_e = sum(1 for p, q in zip(x0, x1)
-                            if p[1] == "N" and p != q)
-                bad_t = sum(1 for p, q in zip(x0, x1)
-                            if p[1] == "T" and p != q)
-                if bad_e:
-                    ext_diff.append((z, bad_e))
-                if bad_t:
-                    trv_diff.append((z, bad_t))
-            print(f"{LOG} ext speed diff layers={len(ext_diff)} "
-                  f"first={ext_diff[:8]}")
-            print(f"{LOG} travel speed diff layers={len(trv_diff)} "
-                  f"first={trv_diff[:8]}")
+                nf += [s for s in segs if s["t"] == "TRAVEL" and s["l"] > 1e-6]
+            c = defaultdict(float); cc = Counter()
+            for s in nf:
+                c[s["f"]] += s["l"]; cc[s["f"]] += 1
+            print(f"{LOG} combo nonfirst travel all-moves F lens="
+                  f"{sorted(((k, round(v, 1), cc[k]) for k, v in c.items()), key=lambda q: -q[1])[:10]}")
     finally:
         session.close()
         print(f"{LOG} app closed")
