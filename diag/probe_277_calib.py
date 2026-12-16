@@ -288,7 +288,6 @@ def choose_normal_auto(session):
     winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
     time.sleep(0.8)
     word, y_row = pp.find_option_row(session, "Tree")
-    print(f"{LOG} find Tree word={word} y_row={y_row}")
     if not word:
         return False, None
     px, py = f[0] + (word[0] + word[2]) // 2, f[1] + y_row
@@ -303,58 +302,61 @@ def choose_normal_auto(session):
     print(f"{LOG} combo ctl={best}")
     if not best:
         return False, None
-    r, ch, cls, ttl = best[1], best[2], best[3], best[4]
+    r, ch = best[1], best[2]
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-    winutil.real_click_screen(cx, cy)
-    time.sleep(1.0)
-    popup = None
-    for _ in range(8):
-        popup = export_util.wait_popup(session.pid, timeout_s=0.5)
-        if popup:
-            break
-    print(f"{LOG} type popup={popup}")
-    if not popup:
-        print(f"{LOG} tops after click="
-              f"{[(c, t, r2) for c, t, r2, _h in mixing_util.toplevel(session.pid)]}")
-        return False, None
-    pr, ph = popup[2], popup[3]
-    time.sleep(0.8)
-    w, hgt, bgra = winutil.capture_window(ph)
-    img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
-    words = mdu.ocr_words_img(img, scale=3)
-    rows = {}
-    for wd, x, y, ww, hh in words:
-        rows.setdefault(round(y / 10), []).append((wd, x, y, ww, hh))
-    out = []
-    for k in sorted(rows):
-        toks = sorted(rows[k], key=lambda q: q[1])
-        out.append((toks[0][2] + toks[0][4] // 2,
-                    min(t[1] for t in toks),
-                    max(t[1] + t[3] for t in toks),
-                    " ".join(t[0] for t in toks)))
-    print(f"{LOG} popup rows={out}")
-    hit = None
-    for y, x0, x1, txt in out:
-        low = txt.lower()
-        if "normal" in low and "auto" in low:
-            hit = (y, (x0 + x1) // 2, txt)
-            break
-    if hit is None:
+    cur_title = winutil.window_title(ch)
+    print(f"{LOG} combo initial title={cur_title!r}")
+    for attempt in range(2):
+        winutil.real_click_screen(cx, cy)
+        time.sleep(1.0)
+        popup = None
+        for _ in range(8):
+            popup = export_util.wait_popup(session.pid, timeout_s=0.5)
+            if popup:
+                break
+        print(f"{LOG} type popup a{attempt}={popup}")
+        if not popup:
+            return False, cur_title
+        pr, ph = popup[2], popup[3]
+        time.sleep(0.8)
+        w, hgt, bgra = winutil.capture_window(ph)
+        img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
+        words = mdu.ocr_words_img(img, scale=3)
+        rows = {}
+        for wd, x, y, ww, hh in words:
+            rows.setdefault(round(y / 10), []).append((wd, x, y, ww, hh))
+        out = []
+        for k in sorted(rows):
+            toks = sorted(rows[k], key=lambda q: q[1])
+            out.append((toks[0][2] + toks[0][4] // 2,
+                        min(t[1] for t in toks),
+                        max(t[1] + t[3] for t in toks),
+                        " ".join(t[0] for t in toks)))
+        print(f"{LOG} popup rows a{attempt}={out}")
+        hit = None
         for y, x0, x1, txt in out:
-            if "normal" in txt.lower():
+            low = txt.lower()
+            if "normal" in low and "auto" in low:
                 hit = (y, (x0 + x1) // 2, txt)
                 break
-    if hit is None:
-        return False, None
-    sx, sy = winutil.client_to_screen(ph, hit[1], hit[0])
-    winutil.real_click_screen(sx, sy)
-    time.sleep(1.5)
-    winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
-    time.sleep(0.5)
-    words = pp.ocr_band(session)
-    band = " ".join(w for w, *_ in words).lower()
-    print(f"{LOG} band after type={band[:160]!r}")
-    return ("normal" in band), hit[2]
+        if hit is None:
+            for y, x0, x1, txt in out:
+                if "normal" in txt.lower():
+                    hit = (y, (x0 + x1) // 2, txt)
+                    break
+        if hit is None:
+            return False, cur_title
+        sx, sy = winutil.client_to_screen(ph, hit[1], hit[0])
+        if attempt == 0:
+            winutil.real_click_screen(sx, sy)
+        else:
+            winutil.msg_click_screen(sx, sy, session.hwnd)
+        time.sleep(1.5)
+        cur_title = winutil.window_title(ch)
+        print(f"{LOG} title after a{attempt} click {hit[2]!r} = {cur_title!r}")
+        if "normal" in cur_title.lower():
+            return True, cur_title
+    return False, cur_title
 
 def main():
     import argparse
