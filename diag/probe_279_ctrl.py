@@ -19,14 +19,20 @@ LOG = "[p279ctrl]"
 def rows_now(session):
     from harness import process_panel as pp
     words = pp.ocr_band(session)
-    rr = {}
-    for w, x, y, ww, hh in words:
-        rr.setdefault(round(y / 8), []).append((w, x, y, ww, hh))
+    items = sorted(words, key=lambda q: q[2] + q[4] / 2)
+    groups = []
+    for w, x, y, ww, hh in items:
+        cy = y + hh / 2
+        if groups and abs(cy - groups[-1][0]) <= 9:
+            groups[-1][1].append((w, x, y, ww, hh))
+            toks = groups[-1][1]
+            groups[-1][0] = sum(t[2] + t[4] / 2 for t in toks) / len(toks)
+        else:
+            groups.append([cy, [(w, x, y, ww, hh)]])
     out = []
-    for _k, v in sorted(rr.items()):
+    for cy, v in groups:
         toks = sorted(v, key=lambda q: q[1])
-        out.append((toks[0][2] + toks[0][4] // 2,
-                    " ".join(t[0] for t in toks)))
+        out.append((int(cy), " ".join(t[0] for t in toks)))
     return out
 
 
@@ -163,6 +169,23 @@ def main():
         pp.ensure_advanced(session, want=True)
         print(f"{LOG} support_tab={pp.click_tab(session, 'Support', 'support')}")
         time.sleep(1.0)
+        # enable support first (Filament for Supports may be enabled only then)
+        ey, etxt = find_row(session, lambda t: "enable support" in t, max_down=10)
+        print(f"{LOG} enable_support row y={ey} txt={etxt!r}")
+        if ey is not None:
+            for dy in (0, 10, -10):
+                cbs = pp.row_checkboxes(session, ey + dy)
+                if cbs:
+                    r, h = cbs[0]
+                    b = pp.checked_state(session, r)
+                    print(f"{LOG} enable cb rect={r} before={b:.2f}")
+                    if b <= pp.CHECKED_FRACTION:
+                        pp.real_click(r)
+                        time.sleep(1.5)
+                    a = pp.checked_state(session, r)
+                    print(f"{LOG} enable cb after={a:.2f} checked={a > pp.CHECKED_FRACTION}")
+                    break
+        time.sleep(2.0)
         matcher = lambda t: ("raft base" in t) or ("support/raft" in t and "base" in t)
         y, txt = find_row_mid(session, matcher)
         print(f"{LOG} base row mid y={y} txt={txt!r}")
@@ -195,6 +218,7 @@ def main():
             px = (r2[0] + r2[2]) // 2 if kind == "center_real" else r2[2] - 10
             py = (r2[1] + r2[3]) // 2 if kind != "center_msg" else (r2[1] + r2[3]) // 2
             before = {t[3] for t in tops(session.pid)}
+            before_kids = {k[3] for k in pp.kids(session)}
             print(f"{LOG} try {kind} @({px},{py}) mode={mode}")
             if mode == "real":
                 winutil.user32.SetCursorPos(px, py)
@@ -204,6 +228,10 @@ def main():
                 winutil.msg_click_screen(px, py, session.hwnd)
             time.sleep(1.3)
             new = dump_popups(session, before, kind)
+            newk = [(k[0], k[1], k[2], k[3], k[4], k[5]) for k in pp.kids(session)
+                    if k[3] not in before_kids and winutil.user32.IsWindowVisible(k[3])]
+            print(f"{LOG} {kind} new_main_kids={newk[:12]}")
+            print(f"{LOG} {kind} title_after={winutil.window_title(ctl['hwnd'])!r}")
             if new:
                 # try clicking option '1' if present
                 for cls, title, rect, hwnd in new:
