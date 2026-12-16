@@ -39,7 +39,8 @@ def dump_words(hwnd, tag, filt=None):
 
 
 def dump_controls(hwnd, tag):
-    from harness import winutil, material_settings_util as M
+    from harness import winutil
+    import material_settings_util as M
     ox, oy = winutil.client_to_screen(hwnd, 0, 0)
     for k in M.all_children(hwnd):
         cls = winutil.window_class(k)
@@ -73,8 +74,16 @@ def main():
         print(f"{LOG} material_dlg={dlg}")
         if dlg:
             dump_words(dlg, "mat_all")
-            dump_words(dlg, "mat_flow", ["volum", "flow", "speed", "filament", "max"])
             dump_controls(dlg, "mat")
+            for step in range(1, 7):
+                M.wheel_dialog(dlg, 3, -120)
+                time.sleep(0.5)
+                dump_words(dlg, f"mat_scroll{step}")
+                dump_words(dlg, f"mat_flow{step}",
+                           ["volum", "flow", "speed", "max"])
+            M.wheel_dialog(dlg, 60, 120)
+            time.sleep(0.6)
+            # click Cooling tab then back? try find all tab labels already
             winutil.close_window(dlg)
             time.sleep(1.5)
         # printer settings pencil
