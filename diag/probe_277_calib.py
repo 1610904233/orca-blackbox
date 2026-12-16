@@ -284,28 +284,31 @@ def set_float_row(session, matcher, value):
 def choose_normal_auto(session):
     from harness import process_panel as pp, winutil, export_util,         mix_dialog_util as mdu, mixing_util
     import numpy as np
-    r, h, cur = pp.find_option_combo(session, "Tree")
-    cls = winutil.window_class(h) if h else None
-    print(f"{LOG} type combo r={r} h={h} cls={cls!r} cur={cur!r}")
-    if not h:
-        return False, cur
-    # try native combo selection first
-    try:
-        okn = pp.set_combo_native(session, "Tree", "Normal")
-        print(f"{LOG} set_combo_native -> {okn}")
-        if okn:
-            time.sleep(1.0)
-            _r2, _h2, cur2 = pp.find_option_combo(session, "Normal")
-            if _h2 is not None:
-                return True, cur2
-    except Exception as ex:
-        print(f"{LOG} native err={ex!r}")
+    f = pp.frect(session)
+    winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
+    time.sleep(0.8)
+    word, y_row = pp.find_option_row(session, "Tree")
+    print(f"{LOG} find Tree word={word} y_row={y_row}")
+    if not word:
+        return False, None
+    px, py = f[0] + (word[0] + word[2]) // 2, f[1] + y_row
+    best = None
+    for t, c, r, h, lx, ly in pp.kids(session):
+        if not pp.user32.IsWindowVisible(h):
+            continue
+        if r[0] <= px < r[2] and r[1] <= py < r[3]:
+            area = (r[2] - r[0]) * (r[3] - r[1])
+            if best is None or area < best[0]:
+                best = (area, r, h, c, t)
+    print(f"{LOG} combo ctl={best}")
+    if not best:
+        return False, None
+    r, ch, cls, ttl = best[1], best[2], best[3], best[4]
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     winutil.real_click_screen(cx, cy)
     time.sleep(1.0)
-    # find any new popup (export_util or any toplevel of pid)
     popup = None
-    for _ in range(6):
+    for _ in range(8):
         popup = export_util.wait_popup(session.pid, timeout_s=0.5)
         if popup:
             break
@@ -313,7 +316,7 @@ def choose_normal_auto(session):
     if not popup:
         print(f"{LOG} tops after click="
               f"{[(c, t, r2) for c, t, r2, _h in mixing_util.toplevel(session.pid)]}")
-        return False, cur
+        return False, None
     pr, ph = popup[2], popup[3]
     time.sleep(0.8)
     w, hgt, bgra = winutil.capture_window(ph)
@@ -342,13 +345,16 @@ def choose_normal_auto(session):
                 hit = (y, (x0 + x1) // 2, txt)
                 break
     if hit is None:
-        return False, cur
+        return False, None
     sx, sy = winutil.client_to_screen(ph, hit[1], hit[0])
     winutil.real_click_screen(sx, sy)
     time.sleep(1.5)
-    _r2, _h2, cur2 = pp.find_option_combo(session, "Normal")
-    print(f"{LOG} type after={cur2!r} ok={_h2 is not None} clicked={hit[2]!r}")
-    return _h2 is not None, cur2
+    winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
+    time.sleep(0.5)
+    words = pp.ocr_band(session)
+    band = " ".join(w for w, *_ in words).lower()
+    print(f"{LOG} band after type={band[:160]!r}")
+    return ("normal" in band), hit[2]
 
 def main():
     import argparse
