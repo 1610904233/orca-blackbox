@@ -350,9 +350,9 @@ def choose_normal_auto(session):
         cs = winutil.client_to_screen(ph, hit[1], hit[0])
         print(f"{LOG} popup click direct=({sx},{sy}) client_to_screen={cs}")
         if attempt == 0:
-            winutil.real_click_screen(sx, sy)
+            winutil.msg_click_screen(sx, sy)
         else:
-            winutil.msg_click_screen(sx, sy, session.hwnd)
+            winutil.real_click_screen(sx, sy, hold_ms=120)
         time.sleep(1.5)
         cur_title = winutil.window_title(ch)
         print(f"{LOG} title after a{attempt} click {hit[2]!r} = {cur_title!r}")
