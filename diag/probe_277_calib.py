@@ -283,6 +283,7 @@ def set_float_row(session, matcher, value):
 
 def choose_normal_auto(session):
     from harness import process_panel as pp, winutil, export_util,         mix_dialog_util as mdu
+    import numpy as np
     f = pp.frect(session)
     winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
     time.sleep(0.8)
@@ -304,7 +305,9 @@ def choose_normal_auto(session):
     r, ch = best[1], best[2]
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     print(f"{LOG} combo title={winutil.window_title(ch)!r}")
-    for attempt in range(2):
+    for attempt in range(3):
+        winutil.user32.SetCursorPos(cx, cy)
+        time.sleep(0.2)
         winutil.real_click_screen(cx, cy, hold_ms=120)
         time.sleep(1.0)
         popup = None
@@ -315,20 +318,49 @@ def choose_normal_auto(session):
         print(f"{LOG} popup a{attempt}={popup}")
         if not popup:
             return False, winutil.window_title(ch)
-        pr = popup[2]
+        pr, ph = popup[2], popup[3]
         time.sleep(0.7)
+        w, hgt, bgra = winutil.capture_window(ph)
+        img = np.frombuffer(bgra, np.uint8).reshape(hgt, w, 4)[:, :, :3]
+        words = mdu.ocr_words_img(img, scale=3)
+        # find a token containing Normal and auto on same row (or first Normal)
+        hit = None
+        for wd, x, y, ww, hh in words:
+            if "normal" in wd.lower():
+                ymid = y + hh // 2
+                same = [q for q in words
+                        if abs((q[2] + q[4] // 2) - ymid) <= 8
+                        and "normal" in (q[0] + " " + wd).lower()]
+                x0 = min(q[1] for q in same)
+                x1 = max(q[1] + q[3] for q in same)
+                txt = " ".join(q[0] for q in sorted(same, key=lambda q: q[1]))
+                if "auto" in txt.lower() or hit is None:
+                    hit = (ymid, (x0 + x1) // 2, txt)
+                if "auto" in txt.lower():
+                    break
+        print(f"{LOG} normal hit={hit} words={[(q[0], round(q[1]), round(q[2])) for q in words]}")
+        if hit is None:
+            return False, winutil.window_title(ch)
+        hy, hx, htxt = hit
         if attempt == 0:
-            sx, sy = (pr[0] + pr[2]) // 2, pr[1] + 14
-            print(f"{LOG} click Normal(auto) top row @({sx},{sy})")
+            # direct message to the popup window itself
+            lp = ((hy & 0xFFFF) << 16) | (hx & 0xFFFF)
+            winutil._send_msg(ph, 0x0201, 0x0001, lp)
+            winutil._send_msg(ph, 0x0202, 0, lp)
+        elif attempt == 1:
+            # real click with hover dwell
+            sx, sy = pr[0] + hx, pr[1] + hy
+            winutil.user32.SetCursorPos(sx, sy)
+            time.sleep(0.25)
             winutil.real_click_screen(sx, sy, hold_ms=150)
         else:
-            # keyboard: current is Tree(auto); UP -> Normal(auto), ENTER
-            mdu._send_keys([(0x26, False), (0x26, True)])
-            time.sleep(0.3)
-            mdu._send_keys([(0x0D, False), (0x0D, True)])
-        time.sleep(1.3)
+            sx, sy = pr[0] + hx, pr[1] + hy
+            winutil.user32.SetCursorPos(sx, sy)
+            time.sleep(0.25)
+            winutil.msg_click_screen(sx, sy)
+        time.sleep(1.2)
         title = winutil.window_title(ch)
-        print(f"{LOG} title after a{attempt}={title!r}")
+        print(f"{LOG} title after a{attempt} {htxt!r} = {title!r}")
         if "normal" in title.lower():
             return True, title
         left = export_util.wait_popup(session.pid, timeout_s=0.2)
