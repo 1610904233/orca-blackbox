@@ -129,10 +129,22 @@ def open_speed_page(session):
     return False
 
 
+def speed_viewport(session):
+    from harness import process_panel as pp
+    vp = pp.options_viewport(session)
+    if vp:
+        return vp
+    cands = [(r, h) for t, c, r, h, lx, ly in pp.kids(session)
+             if c == "wxWindowNR" and t.strip() == "panel"
+             and 380 <= (r[2] - r[0]) <= 440
+             and 50 <= (r[3] - r[1]) <= 600 and lx < 430]
+    return max(cands, key=lambda rh: rh[0][1]) if cands else None
+
+
 def find_row(session, matcher, max_down=26):
     from harness import process_panel as pp, winutil
     pp.neutralize_focus(session)
-    vp = pp.options_viewport(session)
+    vp = speed_viewport(session)
     if not vp:
         return None, None, ""
     pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
@@ -157,12 +169,12 @@ def find_row(session, matcher, max_down=26):
         if join != last_join:
             print(f"{LOG} scan[{i}] {join[:130]!r}")
             last_join = join
-        vp = pp.options_viewport(session)
+        vp = speed_viewport(session)
         if not vp:
             break
         winutil.user32.SetCursorPos(f[0] + 1200, f[1] + 500)
         time.sleep(0.1)
-        pp.wheel_viewport(session, vp, 2, delta=-120)
+        pp.wheel_viewport(session, vp, 1, delta=-120)
         time.sleep(0.3)
     return None, None, ""
 
@@ -226,11 +238,12 @@ def main() -> int:
         print(f"{LOG} speed_open={open_speed_page(session)}")
         # dump first few bands of Speed page
         pp.neutralize_focus(session)
-        vp = pp.options_viewport(session)
+        vp = speed_viewport(session)
+        print(f"{LOG} speed_vp={vp}")
         if vp:
             pp.wheel_viewport(session, vp, pp.RESET_WHEEL_NOTCHES, delta=120)
             time.sleep(0.8)
-        for k in range(5):
+        for k in range(3):
             words = pp.ocr_band(session)
             rows = {}
             for w, x, y, ww, hh in words:
@@ -238,18 +251,17 @@ def main() -> int:
             print(f"{LOG} band[{k}]="
                   f"{[' '.join(t[0] for t in sorted(v, key=lambda q: q[1])) for _k, v in sorted(rows.items())]}")
             if vp:
-                pp.wheel_viewport(session, vp, 3, delta=-120)
+                pp.wheel_viewport(session, vp, 2, delta=-120)
                 time.sleep(0.5)
 
         ok_ls, old_ls, new_ls = set_row_float(
-            session, lambda t: "initial layer speed" in t
-            or "first layer speed" in t, "30")
+            session, lambda t: "first layer" in t and "infill" not in t
+            and "travel" not in t, "30")
         print(f"{LOG} initial_layer_speed {old_ls!r}->{new_ls!r} "
               f"ok={ok_ls}")
         time.sleep(1.5)
         ok_is, old_is, new_is = set_row_float(
-            session, lambda t: "initial layer infill" in t
-            or "first layer infill" in t, "40")
+            session, lambda t: "first layer infill" in t, "40")
         print(f"{LOG} initial_layer_infill_speed {old_is!r}->{new_is!r} "
               f"ok={ok_is}")
         time.sleep(1.5)
