@@ -401,6 +401,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #275 已录屏确认
     },
+    "m8x_276_advanced_flow_machine_limit_combo": {
+        "file": "tests/plate_combo/m8x_276_advanced_flow_machine_limit_combo.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #276 待录屏确认
+    },
     "m8x_264_overhang_speed_combo": {
         "file": "tests/plate_combo/m8x_264_overhang_speed_combo.py",
         "milestone": "m8", "tier": "A",
