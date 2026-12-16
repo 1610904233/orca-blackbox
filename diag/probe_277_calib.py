@@ -282,22 +282,37 @@ def set_float_row(session, matcher, value):
 
 
 def choose_normal_auto(session):
-    from harness import process_panel as pp, winutil, export_util
-    from harness import mix_dialog_util as mdu
+    from harness import process_panel as pp, winutil, export_util,         mix_dialog_util as mdu, mixing_util
     import numpy as np
     r, h, cur = pp.find_option_combo(session, "Tree")
-    print(f"{LOG} type combo r={r} h={h} cur={cur!r}")
+    cls = winutil.window_class(h) if h else None
+    print(f"{LOG} type combo r={r} h={h} cls={cls!r} cur={cur!r}")
     if not h:
         return False, cur
+    # try native combo selection first
+    try:
+        okn = pp.set_combo_native(session, "Tree", "Normal")
+        print(f"{LOG} set_combo_native -> {okn}")
+        if okn:
+            time.sleep(1.0)
+            _r2, _h2, cur2 = pp.find_option_combo(session, "Normal")
+            if _h2 is not None:
+                return True, cur2
+    except Exception as ex:
+        print(f"{LOG} native err={ex!r}")
     cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-    winutil.msg_click_screen(cx, cy, session.hwnd)
+    winutil.real_click_screen(cx, cy)
+    time.sleep(1.0)
+    # find any new popup (export_util or any toplevel of pid)
     popup = None
-    for _ in range(20):
+    for _ in range(6):
         popup = export_util.wait_popup(session.pid, timeout_s=0.5)
         if popup:
             break
     print(f"{LOG} type popup={popup}")
     if not popup:
+        print(f"{LOG} tops after click="
+              f"{[(c, t, r2) for c, t, r2, _h in mixing_util.toplevel(session.pid)]}")
         return False, cur
     pr, ph = popup[2], popup[3]
     time.sleep(0.8)
@@ -329,12 +344,11 @@ def choose_normal_auto(session):
     if hit is None:
         return False, cur
     sx, sy = winutil.client_to_screen(ph, hit[1], hit[0])
-    winutil.msg_click_screen(sx, sy)
+    winutil.real_click_screen(sx, sy)
     time.sleep(1.5)
     _r2, _h2, cur2 = pp.find_option_combo(session, "Normal")
     print(f"{LOG} type after={cur2!r} ok={_h2 is not None} clicked={hit[2]!r}")
     return _h2 is not None, cur2
-
 
 def main():
     import argparse
