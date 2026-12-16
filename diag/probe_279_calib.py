@@ -507,7 +507,7 @@ def main():
         r_base = select_support_filament_row(session, base_matcher, 2, "base")
         print(f"{LOG} base result={r_base}")
         time.sleep(1.5)
-        r_iface = select_support_filament_row(session, iface_matcher, 0, "iface")
+        r_iface = select_support_filament_row(session, iface_matcher, 1, "iface")
         print(f"{LOG} iface result={r_iface}")
         time.sleep(1.5)
 
