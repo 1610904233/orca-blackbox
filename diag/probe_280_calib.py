@@ -334,6 +334,26 @@ def add_autodesk(session):
     return ok
 
 
+def dismiss_memory_warning(session, tag=""):
+    from harness import export_util, winutil, mixing_util
+    for cls, title, rect, hwnd in mixing_util.toplevel(session.pid):
+        if cls == "#32770" and "memory usage warning" in (title or "").lower():
+            kids = export_util._children_texts(hwnd)
+            print(f"{LOG} {tag} memory_warning kids="
+                  f"{[k[0] for k in kids]}")
+            for t, r, _ch in kids:
+                if "yes, continue" in t.strip().lower():
+                    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+                    winutil.user32.SetCursorPos(cx, cy)
+                    time.sleep(0.2)
+                    winutil.real_click_screen(cx, cy)
+                    time.sleep(1.2)
+                    print(f"{LOG} {tag} dismissed Memory Usage Warning")
+                    return True
+            return False
+    return False
+
+
 def slice_export(session, path, tag):
     import m7_common as m7
     from m2_slice_chain import wait_slicing_done
@@ -348,7 +368,13 @@ def slice_export(session, path, tag):
         time.sleep(1.5)
     else:
         sliced = slice_and_wait(session, model_arrived=True, timeout_s=300)
+    dismiss_memory_warning(session, tag)
+    time.sleep(0.5)
     ok, _b = export_and_check(session, path, timeout_s=120)
+    if not ok:
+        if dismiss_memory_warning(session, tag + "/export"):
+            time.sleep(0.8)
+            ok, _b = export_and_check(session, path, timeout_s=120)
     print(f"{LOG} {tag} slice={sliced} export={ok} size="
           f"{path.stat().st_size if path.exists() else 0}")
     return sliced and ok
