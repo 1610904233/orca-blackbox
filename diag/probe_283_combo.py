@@ -538,11 +538,11 @@ def main():
         time.sleep(1.0)
         # 2.5.0 "No sparse layers" pre-slice clearance needs the model hull
         # > 72.3mm (toolhead radius) away from the default prime tower.
-        # Move the model +X via Move gizmo Position X (default ~135 -> 175).
+        # Move the model +X via Move gizmo Position X (135.5 -> 175).
         try:
-            moved = m7.op_gizmo_field(
-                session, lambda t: "move" in t, "position", 0, "175")
-            print(f"{LOG} move_object={moved}")
+            import probe_283_verify as pv
+            ok_mv, cur = pv.move_x(session, 175.0)
+            print(f"{LOG} move_object ok={ok_mv} cur={cur}")
         except Exception as exc:  # noqa: BLE001
             print(f"{LOG} move_object err {exc!r}")
         time.sleep(1.0)
