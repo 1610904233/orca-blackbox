@@ -39,7 +39,7 @@
 #     全高直筒不收窄（slope≈0）；首层宽 32.55mm，含 5mm Brim 外扩≈10mm；
 #   - 清理量：每个换刀层 CP TOOLCHANGE WIPE 块体积中位数≈42.96mm³
 #     （prime_volume=40 加换刀擦拭，≈40mm³）；
-#   - rib 墙：塔壁闭合轮廓凸度 solidity≈0.49（凹形筋条轮廓；矩形≈1）；
+#   - rib 墙：塔壁闭合轮廓凸度 solidity≈0.85（带开缝的凹形筋条轮廓；矩形≈1）；
 #   - 15° 锥角：echo=15；因无稀疏层级联关闭 Extra rib length，塔体无几何锥度；
 #   - 模型不碰撞：塔与模型 XY bbox 分离，净距≈105mm（>72.5mm 净空）。
 #
@@ -766,6 +766,8 @@ def rib_solidity(segs):
     area = 0.0
     for (ax, ay), (bx, by) in zip(pts, pts[1:]):
         area += ax * by - bx * ay
+    # wall gap leaves the loop open; close it with the chord across the gap
+    area += pts[-1][0] * pts[0][1] - pts[0][0] * pts[-1][1]
     area = abs(area) / 2.0
 
     def hull(points):
@@ -1041,7 +1043,7 @@ def main():
             extra_bad.append(
                 f"tower!=tc(extra_tower={sorted(set(zs) - tc)[:5]},"
                 f"extra_tc={sorted(tc - set(zs))[:5]})")
-        if not (0.35 <= solidity <= 0.70):
+        if not (0.75 <= solidity <= 0.92):
             extra_bad.append(f"solidity={solidity:.3f}")
         if not (first_w - second_w >= 3.0):
             extra_bad.append(f"first-second={first_w - second_w:.2f}")
