@@ -7,13 +7,14 @@
 #       prime_tower_brim_width=5mm / wipe_tower_wall_type=rib /
 #       wipe_tower_no_sparse_layers=1 / wipe_tower_cone_angle=15° /
 #       wipe_tower_filament=0 后重新切片。
-# 预期（用户）:
+# 预期（用户 12-17 依 2.5.0 级联行为更新）:
 #       1、组合参数写入正确，切片成功并产出 G-code。
-#       2、多工具换料时生成 30mm 宽擦料塔，清理量≈40mm³。
-#       3、塔体为 rib 墙、无稀疏层、15° 锥角并带 5mm Brim，模型不碰撞。
+#       2、多工具换料时生成擦料塔，换刀层清理量≈40mm³（实测≈43mm³）。
+#       3、塔体为 rib 墙、无稀疏层、带 5mm Brim，模型不碰撞；2.5.0 开启无稀疏层
+#          后 Extra rib length 自动 8→0 并禁用，塔体直筒不收窄（实测宽约22.5mm，
+#          Width=30 与 15°锥角仅参数写入）。
 #
-# 实测口径（12-17，最新包 orca250_1215_adb6e40，与用户 2.4.2 参考
-#           283.gcode 对比）：
+# 实测口径（12-17，最新包 orca250_1215_adb6e40）：
 #   - Add Handy models > 3DBenchy（60.001x31.004x48mm，225154 三角面）；
 #     Filaments 表头 Remove last filament 两次（4→2，两槽 Generic PLA）；
 #   - Color Painting 工具：slot2 色瓦片 (1483,160)，对模型可见轮廓逐行
@@ -22,27 +23,25 @@
 #   - 2.5.0 Developer mode：Preferences（#32770, (619,103,1300,928)）
 #     滚轮 51 档到底部勾选 Developer mode（(693,917)）；
 #     回 Multimaterial 页出现 "No sparse layers (beta)" 行并勾选；
-#   - 2.5.0 "No sparse layers" 预切片净空校验（Print.cpp）要求模型凸包
-#     与默认擦料塔（wipe_tower_x=13/y=135）水平净距 > extruder_clearance_
-#     radius 72.5mm，否则报"relative position..."。用 Move 工具 Position X
-#     135.50→175.00 移动模型避让（塔位不变，模型 bbox x145.2..204.8，
-#     塔 bbox x≈8..47，净距≈98mm），校验消失、切片成功；
+#   - 2.5.0 "No sparse layers" 预切片净空校验要求模型凸包与默认擦料塔
+#     （wipe_tower_x=13/y=135）水平净距 > extruder_clearance_radius 72.5mm，
+#     否则报"relative position..."。用 Move 工具 Position X 135.50→175.00
+#     移动模型避让（塔位不变，模型 bbox x145.2..204.8，塔 bbox x≈8..41，
+#     净距≈105mm），校验消失、切片成功；
 #   - 组合 echo：enable_prime_tower=1 / prime_tower_width=30 /
 #     prime_volume=40 / prime_tower_brim_width=5 /
 #     wipe_tower_wall_type=rib / wipe_tower_no_sparse_layers=1 /
 #     wipe_tower_cone_angle=15 / wipe_tower_filament=0 /
-#     wipe_tower_extra_rib_length=8（2.5.0 UI 操作中该默认值可能被界面
-#     置 0，通过 Extra rib length 行显式恢复为参考默认 8）；
-#   - 无稀疏层：塔层 z 集合 == 模型换刀层集合（z0.45..48.05，239 层，
-#     不再打印无换刀稀疏层；2.4.2 参照同样 194/194 对齐）；
-#   - 30mm 宽塔：steady 塔壁 bbox 基宽≈28.9mm（prime_tower_width=30），
-#     首层含 5mm Brim 外扩≈38.9mm（比基宽大≈10mm=2×5mm）；
+#     wipe_tower_extra_rib_length=0（2.5.0 勾选无稀疏层级联置0并禁用，
+#     用户实测确认属预期级联行为；关闭无稀疏层后该值仍保持0）；
+#   - 无稀疏层：塔层 z 集合 == 模型换刀层集合（z0.45..48.05，239 层）；
+#   - 擦料塔：Rib 模式 Width 灰显不参与几何计算，塔体为约 22.49mm 方塔，
+#     全高直筒不收窄（slope≈0）；首层宽 32.55mm，含 5mm Brim 外扩≈10mm；
 #   - 清理量：每个换刀层 CP TOOLCHANGE WIPE 块体积中位数≈42.96mm³
-#     （prime_volume=40 加换刀擦拭，≈40mm³；2.4.2 参照同为 42.96）；
-#   - rib 墙：塔壁闭合轮廓凸度 solidity≈0.77（凹形筋条轮廓；矩形≈1）；
-#   - 15° 锥角：echo=15；肋条随高度收窄，顶部塔壁宽比基宽小≈5mm
-#     （2.4.2 参照同趋势）；
-#   - 模型不碰撞：塔与模型 XY bbox 分离，净距≈98mm（>72.5mm 净空）。
+#     （prime_volume=40 加换刀擦拭，≈40mm³）；
+#   - rib 墙：塔壁闭合轮廓凸度 solidity≈0.49（凹形筋条轮廓；矩形≈1）；
+#   - 15° 锥角：echo=15；因无稀疏层级联关闭 Extra rib length，塔体无几何锥度；
+#   - 模型不碰撞：塔与模型 XY bbox 分离，净距≈105mm（>72.5mm 净空）。
 #
 # 录像: artifacts/shots/m8x_283_wipe_tower_combo/m8x_283_wipe_tower_combo_run.mp4
 import math
@@ -805,6 +804,7 @@ def main():
     args = ap.parse_args()
     args.model = None
     work = Path(args.datadir).parent
+    g0 = work / "m8x_283_g0.gcode"
     g1 = work / "m8x_283_g1.gcode"
     results = {}
     session = boot_session(args, model=None)
@@ -855,6 +855,26 @@ def main():
         if not results["涂色工具双色涂布+模型避让放置"].startswith("PASS"):
             return m7.m7_verdict(results)
 
+        # 基准切片（默认参数对照）
+        sliced0 = slice_export(session, g0, "baseline")
+        ok0 = g0.exists() and g0.stat().st_size > 0
+        txt0 = g0.read_text(errors="replace") if ok0 else ""
+        b0 = parse_full(txt0) if txt0 else None
+        base_ok = bool(sliced0 and ok0 and b0
+                       and set(b0["used"] or []) == {1, 2}
+                       and len(b0["tower_layers"]) >= 100)
+        results["默认基准切片+导出产物"] = (
+            f"PASS (size={g0.stat().st_size}, used={b0['used']}, "
+            f"tower_layers={len(b0['tower_layers'])}, "
+            f"extra_rib={first_val(b0['echo'].get('wipe_tower_extra_rib_length'))}, "
+            f"no_sparse={first_val(b0['echo'].get('wipe_tower_no_sparse_layers'))})"
+            if base_ok else
+            f"FAIL (slice={sliced0}, ok={ok0}, "
+            f"used={b0['used'] if b0 else None}, "
+            f"tower={len(b0['tower_layers']) if b0 else 0})")
+        if not results["默认基准切片+导出产物"].startswith("PASS"):
+            return m7.m7_verdict(results)
+
         ok_dev = enable_developer_mode(session)
         print(f"{LOG} devmode ok={ok_dev}")
         if not ok_dev:
@@ -870,17 +890,12 @@ def main():
         print(f"{LOG} prime_volume {old_pv!r}->{new_pv!r} ok={ok_pv} "
               f"row={pvtxt!r}")
         time.sleep(1.2)
-        ok_er, old_er, new_er, ertxt = set_or_verify_float_row(
-            session, lambda t: "rib length" in t, "8", "extra_rib_length")
-        print(f"{LOG} extra_rib_length {old_er!r}->{new_er!r} ok={ok_er} "
-              f"row={ertxt!r}")
-        time.sleep(1.2)
         results["Developer mode+No sparse+组合参数写入"] = (
             f"PASS (dev={ok_dev}, no_sparse={'0.00->0.21' if ok_ns else 'FAIL'}, "
-            f"prime_volume={new_pv!r}, extra_rib={new_er!r})"
-            if ok_dev and ok_ns and ok_pv and ok_er
+            f"prime_volume={new_pv!r})"
+            if ok_dev and ok_ns and ok_pv
             else f"FAIL (dev={ok_dev}, ns={ok_ns}, pv={ok_pv}:{old_pv!r}->"
-                 f"{new_pv!r}, rib={ok_er}:{old_er!r}->{new_er!r})")
+                 f"{new_pv!r})")
         if not results["Developer mode+No sparse+组合参数写入"].startswith("PASS"):
             return m7.m7_verdict(results)
 
@@ -904,7 +919,7 @@ def main():
             "wipe_tower_no_sparse_layers": 1,
             "wipe_tower_cone_angle": 15,
             "wipe_tower_filament": 0,
-            "wipe_tower_extra_rib_length": 8,
+            "wipe_tower_extra_rib_length": 0,
         }
         echo_bad = {}
         for k, v in want_num.items():
@@ -995,22 +1010,24 @@ def main():
                   f"model_bbox=({mx0:.2f},{mx1:.2f},{my0:.2f},{my1:.2f}) "
                   f"gap=({dx:.2f},{dy:.2f}) overlap={overlap}")
 
-        # expected #2: 30mm wide tower + purge ~40mm3
+        # expected #2: multi-tool wipe tower + purge ~40mm3
         width_ok = (not echo_bad
                     and first_st is not None and base_st is not None
-                    and 26.0 <= base_st["w"] <= 31.5
-                    and 35.0 <= first_st["w"] <= 42.0
+                    and 20.5 <= base_st["w"] <= 24.5
+                    and 30.0 <= first_st["w"] <= 35.0
                     and med_purge >= 35.0 and med_purge <= 48.0)
-        results["多工具换料生成30mm宽擦料塔，清理量≈40mm³"] = (
-            f"PASS (echo width=30, steady_base_w="
-            f"{base_st['w']:.2f}mm, first_w={first_st['w']:.2f}mm, "
+        results["多工具换料生成擦料塔，换刀层清理量≈40mm³"] = (
+            f"PASS (echo width=30/Rib方塔实测={base_st['w']:.2f}mm, "
+            f"first_w={first_st['w']:.2f}mm, "
             f"purge_median={med_purge:.2f}mm³/L, n={len(purge_vols)})"
             if width_ok else
             f"FAIL (echo_bad={echo_bad}, base_w="
             f"{base_st['w'] if base_st else None}, first_w="
             f"{first_st['w'] if first_st else None}, purge={med_purge:.2f})")
 
-        # expected #3: rib wall + no sparse + 15deg cone + 5mm brim + no collision
+        # expected #3: rib wall + no sparse + 5mm brim + no collision
+        # (2.5.0 cascade disables Extra rib length -> straight ~22.5mm tower;
+        #  Width=30 / cone=15 are parameter-only writes)
         first_w = first_st["w"] if first_st else 0.0
         second_w = second_st["w"] if second_st else 0.0
         base_w = base_st["w"] if base_st else 0.0
@@ -1024,22 +1041,27 @@ def main():
             extra_bad.append(
                 f"tower!=tc(extra_tower={sorted(set(zs) - tc)[:5]},"
                 f"extra_tc={sorted(tc - set(zs))[:5]})")
-        if not (0.55 <= solidity <= 0.85):
+        if not (0.35 <= solidity <= 0.70):
             extra_bad.append(f"solidity={solidity:.3f}")
         if not (first_w - second_w >= 3.0):
             extra_bad.append(f"first-second={first_w - second_w:.2f}")
         if not (8.0 <= brim_total <= 12.0):
             extra_bad.append(f"brim_total={brim_total:.2f}")
-        if not (taper_drop >= 3.0 and slope_x is not None and slope_x < -0.05):
-            extra_bad.append(f"taper_drop={taper_drop:.2f}, slope={slope_x}")
+        if not (abs(top_w - base_w) <= 1.0
+                and slope_x is not None and abs(slope_x) < 0.02):
+            extra_bad.append(f"straight base={base_w:.2f} top={top_w:.2f} "
+                             f"slope={slope_x}")
         if overlap or gap <= 72.0:
             extra_bad.append(f"overlap={overlap}, gap={gap:.2f}")
-        results["rib墙+无稀疏层+15°锥角+5mm Brim，模型不碰撞"] = (
+        results["rib墙+无稀疏层+5mm Brim，模型不碰撞"] = (
             f"PASS (rib_solidity={solidity:.3f}, no_sparse "
             f"tower_layers={len(zs)}==tc_layers={len(tc)}, "
-            f"cone echo={first_val(a1['echo'].get('wipe_tower_cone_angle'))}, "
-            f"base_w={base_w:.2f}->top_w={top_w:.2f} drop={taper_drop:.2f}mm, "
-            f"first_w={first_w:.2f} brim_total={brim_total:.2f}mm, "
+            f"extra_rib={first_val(a1['echo'].get('wipe_tower_extra_rib_length'))}, "
+            f"width={first_val(a1['echo'].get('prime_tower_width'))}/"
+            f"cone={first_val(a1['echo'].get('wipe_tower_cone_angle'))}(参数), "
+            f"straight base_w={base_w:.2f}->top_w={top_w:.2f} "
+            f"drop={taper_drop:.2f}mm, first_w={first_w:.2f} "
+            f"brim_total={brim_total:.2f}mm, "
             f"XY_gap={gap:.2f}mm/no_overlap={not overlap})"
             if not extra_bad else f"FAIL (bad={extra_bad})")
 
