@@ -24,14 +24,27 @@ KEYS = ("ooze_prevention", "standby_temperature_delta", "preheat_steps",
 
 
 def dismiss_warning(session):
-    from harness import mixing_util
+    from harness import mixing_util, winutil
     warn = mixing_util.wait_warning_dialog(session.pid, 0, timeout_s=1.5)
     if not warn:
         return False
-    kids = [t for t, c, r, h in mixing_util.children(warn)]
-    print(f"{LOG} warning dialog texts={kids[:12]}")
-    mixing_util.dismiss_dialog(session.pid, warn)
-    time.sleep(1.0)
+    kids = list(mixing_util.children(warn))
+    print(f"{LOG} warning dialog texts={[t for t, c, r, h in kids][:12]}")
+    yes = None
+    for t, c, r, h in kids:
+        if t.strip().lower() == "yes":
+            yes = (r, h)
+            break
+    if yes:
+        r, h = yes
+        cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        winutil.user32.SetCursorPos(cx, cy)
+        time.sleep(0.2)
+        winutil.real_click_screen(cx, cy)
+        time.sleep(1.2)
+    else:
+        mixing_util.dismiss_dialog(session.pid, warn)
+        time.sleep(1.0)
     return True
 
 
@@ -80,12 +93,20 @@ def set_signed_float_row(session, matcher, value, tag):
     neg = value.startswith("-")
     body = value[1:] if neg else value
     if neg:
-        winutil.user32.keybd_event(0xBD, 0, 0, 0)  # VK_OEM_MINUS
-        time.sleep(0.08)
-        winutil.user32.keybd_event(0xBD, 0, 2, 0)
-        time.sleep(0.12)
+        winutil._send_msg(h, 0x0102, ord("-"), 0)  # WM_CHAR '-'
+        time.sleep(0.2)
     mdu._send_chars(body)
     time.sleep(0.3)
+    pre = mdu.edit_value(h)
+    print(f"{LOG} {tag} pre-enter value={pre!r}")
+    if not pre.startswith(value):
+        winutil._send_msg(h, 0x0102, 0x08, 0)
+        time.sleep(0.1)
+        winutil._send_msg(h, 0x0102, 0x08, 0)
+        time.sleep(0.1)
+        winutil.msg_text(h, value)
+        time.sleep(0.3)
+        print(f"{LOG} {tag} after msg_text={mdu.edit_value(h)!r}")
     mdu._send_keys([(mdu.VK_RETURN, False), (mdu.VK_RETURN, True)])
     time.sleep(0.6)
     new = mdu.edit_value(h)
