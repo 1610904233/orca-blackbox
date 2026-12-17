@@ -23,6 +23,76 @@ KEYS = ("ooze_prevention", "standby_temperature_delta", "preheat_steps",
         "nozzle_temperature_initial_layer")
 
 
+def dismiss_warning(session):
+    from harness import mixing_util
+    warn = mixing_util.wait_warning_dialog(session.pid, 0, timeout_s=1.5)
+    if not warn:
+        return False
+    kids = [t for t, c, r, h in mixing_util.children(warn)]
+    print(f"{LOG} warning dialog texts={kids[:12]}")
+    mixing_util.dismiss_dialog(session.pid, warn)
+    time.sleep(1.0)
+    return True
+
+
+def set_signed_float_row(session, matcher, value, tag):
+    import m7_common as m7
+    from harness import process_panel as pp, winutil
+    from harness import mix_dialog_util as mdu
+    y, txt = m7.find_row_mid(session, matcher) if hasattr(m7, "find_row_mid") else (None, "")
+    if y is None:
+        import probe_283_calib as c283
+        y, txt = c283.find_row_mid(session, matcher)
+    print(f"{LOG} {tag} row y={y} txt={txt!r}")
+    if y is None:
+        return False, None, None, txt
+    hit = pp.option_edit_at(session, y)
+    if not hit:
+        for dy in (10, -10, 14, -14, 20, -20):
+            hit = pp.option_edit_at(session, y + dy)
+            if hit:
+                break
+    if not hit:
+        return False, None, None, txt
+    r, h = hit
+    old = mdu.edit_value(h)
+    # focus with real click loop
+    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+    ok_focus = False
+    for _ in range(4):
+        winutil.force_set_foreground(session.hwnd)
+        time.sleep(0.3)
+        winutil.user32.SetCursorPos(cx, cy)
+        time.sleep(0.15)
+        winutil.real_click_screen(cx, cy)
+        time.sleep(0.5)
+        if pp.focus_hwnd(h) == h:
+            ok_focus = True
+            break
+    if not ok_focus:
+        print(f"{LOG} {tag} focus failed")
+        return False, old, None, txt
+    mdu._send_keys([(mdu.VK_CONTROL, False), (mdu.VK_A, False),
+                    (mdu.VK_A, True), (mdu.VK_CONTROL, True)])
+    time.sleep(0.15)
+    mdu._send_keys([(mdu.VK_DELETE, False), (mdu.VK_DELETE, True)])
+    time.sleep(0.2)
+    neg = value.startswith("-")
+    body = value[1:] if neg else value
+    if neg:
+        winutil.user32.keybd_event(0xBD, 0, 0, 0)  # VK_OEM_MINUS
+        time.sleep(0.08)
+        winutil.user32.keybd_event(0xBD, 0, 2, 0)
+        time.sleep(0.12)
+    mdu._send_chars(body)
+    time.sleep(0.3)
+    mdu._send_keys([(mdu.VK_RETURN, False), (mdu.VK_RETURN, True)])
+    time.sleep(0.6)
+    new = mdu.edit_value(h)
+    print(f"{LOG} {tag} {old!r}->{new!r}")
+    return bool(new and new.startswith(value)), old, new, txt
+
+
 def parse(txt):
     echo_all = {}
     for raw in txt.splitlines():
@@ -189,6 +259,15 @@ def main():
             if len(ss) <= 2:
                 break
             remove_last_local()
+            time.sleep(1.0)
+            ss2 = act_slots()
+            if len(ss2) >= len(ss):
+                if dismiss_warning(session):
+                    time.sleep(1.0)
+                    ss2 = act_slots()
+                else:
+                    print(f"{LOG} no warning dialog after trash click")
+            print(f"{LOG} slots after remove {ss2}")
         print(f"{LOG} final slots={act_slots()}")
         # paint second color via color painting serpentine
         pt = m7.select_object_strict(session)
@@ -219,7 +298,7 @@ def main():
         print(f"{LOG} devmode={ok_dev}")
         time.sleep(0.5)
         # temperature variation -150 -> -100
-        ok_d, old_d, new_d, drow = c283.set_float_row(
+        ok_d, old_d, new_d, drow = set_signed_float_row(
             session, lambda t: "temperature variation" in t
             or "standby" in t, "-100", "standby_delta")
         print(f"{LOG} delta {old_d!r}->{new_d!r} ok={ok_d} row={drow!r}")
