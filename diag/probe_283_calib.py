@@ -331,10 +331,11 @@ def remove_last_filament(session):
 def ensure_two_filaments(session):
     slots = slot_summary(session)
     for _ in range(4):
-        if len(slots) <= 2:
+        active = [s for s in slots if s[1]]
+        if len(active) <= 2:
             break
         slots = remove_last_filament(session)
-    return slots
+    return [s for s in slots if s[1]]
 
 
 def dismiss_memory_warning(session, tag=""):
