@@ -36,7 +36,7 @@ def main():
         if not menu:
             return 1
         rect, hwnd, hmenu = menu
-        rows = topbar_util.menu_items(hmenu)
+        rows = [(x[0], x[1]) for x in topbar_util.menu_items(hmenu)]
         print(f"{LOG} rows={[(i, l) for i, l in rows]}")
         idx = next((i for i, l in rows if "preference" in l.lower()), None)
         print(f"{LOG} pref idx={idx}")
