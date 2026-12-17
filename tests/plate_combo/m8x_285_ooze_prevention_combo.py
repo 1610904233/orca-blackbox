@@ -959,7 +959,7 @@ def main():
               f"cool_temps={dict(cool_temps)} preheat_n={pre_n} "
               f"preheat_times={pre_times.most_common(8)} "
               f"restore={restore_n} bad={b1['bad'][:5]} "
-              f"baseline_post={b0['post_n']}")
+              f"baseline_post={len(a0['post_tc']) if a0 else 0}")
 
         standby_ok = (post_n >= 50 and len(a1["post_tc"]) == len(a0["post_tc"])
                       and cool_n == post_n
