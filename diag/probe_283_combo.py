@@ -462,62 +462,35 @@ def main():
         print(f"{LOG} devmode ok={ok_dev}")
         if not ok_dev:
             return 1
-        # No sparse layers
+        # No sparse layers (hidden until Developer mode, default OFF)
         ok_ns, b_ns, a_ns, nstxt = c283.set_checkbox(
             session, lambda t: "sparse" in t and "infill" not in t,
             True, "no_sparse")
         print(f"{LOG} no_sparse ok={ok_ns} {b_ns}->{a_ns} row={nstxt!r}")
-        # Enable prime tower (verify default ticked)
-        ok_en, b_en, a_en, etxt = c283.set_checkbox(
-            session, lambda t: "enable" in t and "tower" in t, True,
-            "enable_prime_tower")
-        print(f"{LOG} enable ok={ok_en} {b_en}->{a_en} row={etxt!r}")
         time.sleep(1.2)
-        # Prime volume 45 -> 40
+        # Prime volume 45 -> 40 (Enable/Width/Brim/Wall type/cone/filament
+        # stay at their default target values; echo verifies them all)
         ok_pv, old_pv, new_pv, pvtxt = c283.set_float_row(
             session, lambda t: "volume" in t, "40", "prime_volume")
         print(f"{LOG} prime_volume {old_pv!r}->{new_pv!r} ok={ok_pv} "
               f"row={pvtxt!r}")
         time.sleep(1.2)
-        # Wall type Rib via popup
-        rw = c283.set_combo_row(
-            session, lambda t: "wall" in t and "type" in t, "rib",
-            "wall_type")
-        print(f"{LOG} wall_type={rw}")
+        # Wall type Rib via popup (best effort: default is already Rib)
+        try:
+            rw = c283.set_combo_row(
+                session, lambda t: "wall" in t and "type" in t, "rib",
+                "wall_type")
+            print(f"{LOG} wall_type={rw}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"{LOG} wall_type err {exc!r}")
         time.sleep(1.2)
-        # read width / brim rows via find (and print values)
-        for tag, matcher in (
-                ("width", lambda t: "tower" in t and "width" in t
-                 and "brim" not in t),
-                ("brim", lambda t: "brim" in t and "width" in t),
-                ("tower_fil", lambda t: "tower" in t and "filament" in t)):
-            y, txt = c283.find_row_mid(session, matcher)
-            rc = c283.row_controls(session, y) if y else []
-            vals = []
-            for c in rc:
-                vals.append((c["cls"], c["lx"], c["text"],
-                             __import__("harness.mix_dialog_util",
-                                        fromlist=["edit_value"]).edit_value(
-                                 c["hwnd"]) if c["cls"] == "Edit" else ""))
-            print(f"{LOG} read {tag} y={y} txt={txt!r} ctl={vals}")
-        # Cone angle row: temporarily switch wall type Cone to check row
-        rc_cone = c283.set_combo_row(
-            session, lambda t: "wall" in t and "type" in t, "cone",
-            "wall_type_cone")
-        print(f"{LOG} wall_type_cone={rc_cone}")
-        y, txt = c283.find_row(session, lambda t: "stabilization" in t
-                               or ("cone" in t and "apex" in t))
-        print(f"{LOG} cone_angle row y={y} txt={txt!r}")
-        rc = c283.row_controls(session, y) if y else []
-        for c in rc:
-            if c["cls"] == "Edit":
-                print(f"{LOG} cone_edit="
-                      f"{__import__('harness.mix_dialog_util', fromlist=['edit_value']).edit_value(c['hwnd'])!r}")
-        rb = c283.set_combo_row(
-            session, lambda t: "wall" in t and "type" in t, "rib",
-            "wall_type_rib2")
-        print(f"{LOG} wall_type_back_rib={rb}")
-        time.sleep(1.2)
+        try:
+            from harness.anchors import capture_bgr
+            import cv2
+            cv2.imwrite(str(ART / "p283combo_mm.png"),
+                        capture_bgr(session))
+        except Exception as exc:  # noqa: BLE001
+            print(f"{LOG} mm shot err {exc!r}")
         if c283.slice_export(session, g1, "combo"):
             txt = g1.read_text(errors="replace")
             g = parse_full(txt)
