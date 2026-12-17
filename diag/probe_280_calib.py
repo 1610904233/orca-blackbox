@@ -464,48 +464,29 @@ def main():
         if not stab:
             return 1
         time.sleep(1.0)
-        # look for ironing rows before enabling support
-        dump_rows_matching(session, "pre", ("iron", "support /", "support/"))
-        # enable support first (likely required to interact with support fields)
         ok_en, b_en, a_en, etxt = set_checkbox(
             session, lambda t: "enable support" in t, True, "enable_support")
         print(f"{LOG} enable_support ok={ok_en} {b_en}->{a_en} row={etxt!r}")
         time.sleep(2.0)
-        hits = dump_rows_matching(session, "en", ("iron",))
-        if not hits:
-            print(f"{LOG} no ironing rows with support enabled")
-        # find ironing checkbox row and toggle it ON
         ok_ir, b_ir, a_ir, itxt = set_checkbox(
-            session, lambda t: "ironing" in t, True, "ironing_cb")
+            session, lambda t: "ironing support interface" in norm(t), True,
+            "ironing_cb")
         print(f"{LOG} ironing_cb ok={ok_ir} {b_ir}->{a_ir} row={itxt!r}")
         time.sleep(2.5)
-        dump_rows_matching(session, "iron_on", ("iron", "flow", "spacing",
-                                                "pattern", "rectilinear"))
-        # dump controls at ironing rows after enabling
-        for matcher, tag in (
-                (lambda t: "flow" in t and "iron" in t, "flow_row"),
-                (lambda t: "spacing" in t and "iron" in t, "spacing_row"),
-                (lambda t: "pattern" in t and "iron" in t, "pattern_row"),
-        ):
-            y, txt = find_row_mid(session, matcher)
-            if y is not None:
-                print(f"{LOG} {tag} y={y} txt={txt!r}")
-                for c in row_controls(session, y):
-                    print(f"{LOG} {tag} ctl text={c['text']!r} "
-                          f"cls={c['cls']!r} lx={c['lx']} ly={c['ly']} "
-                          f"w={c['w']} h={c['h']}")
-            else:
-                print(f"{LOG} {tag} not found")
-        # try setting flow / spacing / pattern
         ok_f, old_f, new_f, ftxt = set_float_row(
-            session, lambda t: "flow" in t and "iron" in t, "10", "flow")
+            session, lambda t: "support ironing flow" in norm(t), "10",
+            "flow")
+        print(f"{LOG} flow {old_f!r}->{new_f!r} ok={ok_f} row={ftxt!r}")
         time.sleep(1.5)
         ok_s, old_s, new_s, stxt = set_float_row(
-            session, lambda t: "spacing" in t and "iron" in t, "0.15",
-            "spacing")
+            session,
+            lambda t: "ironing" in norm(t)
+            and ("linespacing" in norm(t) or "line spacing" in norm(t)),
+            "0.15", "spacing")
+        print(f"{LOG} spacing {old_s!r}->{new_s!r} ok={ok_s} row={stxt!r}")
         time.sleep(1.5)
         res_p = set_combo_row(
-            session, lambda t: "pattern" in t and "iron" in t,
+            session, lambda t: "support ironing pattern" in norm(t),
             "rectilinear", "pattern")
         print(f"{LOG} pattern result={res_p}")
         time.sleep(1.5)
