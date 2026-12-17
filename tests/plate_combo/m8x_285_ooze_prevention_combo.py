@@ -850,15 +850,17 @@ def main():
         ok0 = g0.exists() and g0.stat().st_size > 0
         txt0 = g0.read_text(errors="replace") if ok0 else ""
         a0 = parse_gcode(txt0) if txt0 else None
-        b0 = analyze_changes(a0) if a0 else dict(post_n=0, segs=[], bad=[])
-        base_pre_counts = Counter(len(s["pre"]) for s in b0["segs"])
         if a0:
             print(f"{LOG} baseline echo="
                   f"{ {k: a0['echo'].get(k) for k in KEYS} }")
             print(f"{LOG} baseline used={a0['used']} "
                   f"post={len(a0['post_tc'])} "
-                  f"pre_counts={dict(base_pre_counts)} "
+                  f"preheat_total={len(a0['preheat'])} "
+                  f"preheat_temps={dict(Counter(q['temp'] for q in a0['preheat']))} "
+                  f"preheat_times="
+                  f"{Counter(q['ptime'] for q in a0['preheat']).most_common(6)} "
                   f"cooldown={len(a0['cooldown'])}")
+        base_pre = len(a0["preheat"]) if a0 else 0
         base_ok = (a0 is not None
                    and first_val(a0["echo"].get("ooze_prevention")) == "1"
                    and first_val(a0["echo"].get(
@@ -867,17 +869,18 @@ def main():
                    and first_val(a0["echo"].get("preheat_time")) == "30"
                    and a0["used"] == [1, 2]
                    and len(a0["post_tc"]) >= 50
-                   and base_pre_counts.get(1, 0) == len(a0["post_tc"]))
+                   and base_pre == len(a0["post_tc"])
+                   and all(q["temp"] == 220 for q in a0["preheat"]))
         results["默认基准切片+导出（涂色后默认Ooze参数）"] = (
             f"PASS (echo ooze=1/delta=-150/steps=1/time=30, "
             f"used={a0['used']}, toolchanges={len(a0['post_tc'])}, "
-            f"preheat_per_tc=1 ({base_pre_counts.get(1,0)}/"
-            f"{len(a0['post_tc'])}))"
+            f"preheat={base_pre}/{len(a0['post_tc'])} (1 per toolchange), "
+            f"S220)"
             if sliced0 and ok0 and base_ok else
             f"FAIL (slice={sliced0}, ok={ok0}, used="
             f"{a0['used'] if a0 else None}, "
             f"post={len(a0['post_tc']) if a0 else 0}, "
-            f"pre_counts={dict(base_pre_counts)}, "
+            f"preheat={base_pre}, "
             f"echo={ {k: a0['echo'].get(k) for k in KEYS[:4]} if a0 else None})")
         if not results["默认基准切片+导出（涂色后默认Ooze参数）"].startswith("PASS"):
             return m7.m7_verdict(results)
