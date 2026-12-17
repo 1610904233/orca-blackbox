@@ -20,7 +20,7 @@ def main():
     import m7_common as m7
     import m8x_238_export_gcode_gate as c238
     import probe_283_calib as c283
-    import m8x_193 as m193
+    import m8x_193
     import m4e_mixing_paint as m4e
     from harness import process_panel as pp, winutil
     from harness.anchors import capture_bgr
