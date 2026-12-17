@@ -38,6 +38,7 @@ def main():
     from harness.anchors import capture_bgr
     from m3_common import add_common_args, boot_session
     import cv2
+    import numpy as np
 
     ap = add_common_args(argparse.ArgumentParser(), default_model=None)
     args = ap.parse_args()
@@ -79,15 +80,16 @@ def main():
         cx = (drect[0] + drect[2]) // 2
         cy = (drect[1] + drect[3]) // 2
         lr = None
-        for i in range(25):
+        for i in range(90):
             lr = label_rect("Developer mode")
-            print(f"{LOG} scroll{i} label_rect={lr}")
-            if lr and drect[1] + 20 < (lr[1] + lr[3]) // 2 < min(drect[3], 1060) - 10:
+            if i % 5 == 0 or (lr and drect[1] + 30 < (lr[1] + lr[3]) // 2 < drect[3] - 25):
+                print(f"{LOG} scroll{i} label_rect={lr}")
+            if lr and drect[1] + 30 < (lr[1] + lr[3]) // 2 < drect[3] - 25:
                 break
             winutil.user32.SetCursorPos(cx, cy)
-            time.sleep(0.1)
+            time.sleep(0.08)
             winutil.user32.mouse_event(0x0800, 0, 0, -120, 0)
-            time.sleep(0.35)
+            time.sleep(0.28)
         lr = label_rect("Developer mode")
         print(f"{LOG} final label_rect={lr}")
         if lr:
@@ -136,10 +138,13 @@ def main():
                 winutil.close_window(h2)
                 time.sleep(0.6)
         # check Multimaterial page for No sparse layers row
+        winutil.force_set_foreground(session.hwnd)
+        time.sleep(0.5)
         c238.switch_to_prepare(session)
         time.sleep(1.2)
         pp_ok = pp_ensure_advanced(session)
-        print(f"{LOG} advanced={pp_ok}")
+        print(f"{LOG} advanced={pp_ok} "
+              f"st={__import__('harness.process_panel', fromlist=['x']).advanced_on(session)}")
         print(f"{LOG} tab={__import__('harness.process_panel', fromlist=['x']).click_tab(session, 'Multimaterial', 'tower')}")
         time.sleep(1.0)
         y, txt = c283.find_row(
