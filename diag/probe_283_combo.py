@@ -113,45 +113,76 @@ def enable_developer_mode(session):
     return toggled
 
 
-def paint_grid(session, blob, tile_pt):
-    import m7_common as m7
+def paint_serpentine(session, blob, tile_pt):
+    import cv2
+    import numpy as np
     import m4e_mixing_paint as m4e
     from harness import winutil
+    img = m4e.viewport_img(session)
+    h, w = img.shape[:2]
     if blob:
         cx, cy, bw, bh = blob
-        x0, y0 = cx - bw // 2, cy - bh // 2
-        x1, y1 = cx + bw // 2, cy + bh // 2
+        bx0 = max(430, cx - bw // 2 - 8)
+        bx1 = min(w - 8, cx + bw // 2 + 8)
+        by0 = max(70, cy - bh // 2 - 8)
+        by1 = min(h - 8, cy + bh // 2 + 8)
     else:
-        cx, cy = 1172, 530
-        bw, bh = 86, 61
-        x0, y0, x1, y1 = cx - 43, cy - 30, cx + 43, cy + 30
+        bx0, by0, bx1, by1 = 1110, 480, 1235, 585
+    sub = img[by0:by1, bx0:bx1].astype(int)
+    spread = sub.max(axis=2) - sub.min(axis=2)
+    mask = spread > 30
+    row_bounds = {}
+    for yy in range(by0, by1):
+        cols = np.where(mask[yy - by0, :])[0]
+        if len(cols):
+            row_bounds[yy] = (int(cols.min()) + bx0,
+                              int(cols.max()) + bx0)
+    if not row_bounds:
+        print(f"{LOG} paint mask empty")
+        return False
+    ymin, ymax = min(row_bounds), max(row_bounds)
+    rows = []
+    prev = None
+    for yy in range(ymin, ymax + 1):
+        if yy in row_bounds:
+            prev = row_bounds[yy]
+            rows.append((yy, prev[0], prev[1]))
+        elif prev is not None:
+            rows.append((yy, prev[0], prev[1]))
     # select color tile once
     t1, t2 = m4e.client(session, *tile_pt)
     winutil.user32.SetCursorPos(t1, t2)
     time.sleep(0.25)
     winutil.real_click_screen(t1, t2)
     time.sleep(1.0)
-    strokes = []
-    # vertical sweeps across the model silhouette
-    for k in (-0.34, -0.18, -0.02, 0.14, 0.30):
-        sx = int(round(cx + bw * k))
-        a = (sx, int(round(y0 + bh * 0.10)))
-        b = (sx + (4 if k >= 0 else -4), int(round(y1 - bh * 0.05)))
-        strokes.append(("v", a, b))
-    # horizontal sweeps through lower, middle and upper model bands
-    for k in (0.28, 0.47, 0.66, 0.84):
-        sy = int(round(y0 + bh * k))
-        a = (int(round(x0 + bw * 0.12)), sy)
-        b = (int(round(x1 - bw * 0.12)), sy + 2)
-        strokes.append(("h", a, b))
-    for tag, a, b in strokes:
-        h1, h2 = m4e.client(session, *a)
-        winutil.user32.SetCursorPos(h1, h2)
-        time.sleep(0.5)
-        m7.real_drag_screen(session, a, b, steps=18, settle=0.45)
-        time.sleep(0.25)
-        print(f"{LOG} paint {tag} {a}->{b}")
-    time.sleep(0.8)
+    # build serpentine path across every model pixel row (2px x-step)
+    path = []
+    for i, (yy, xa, xb) in enumerate(rows):
+        a, b = xa + 1, xb - 1
+        if b < a:
+            a = b = (xa + xb) // 2
+        xs = list(range(a, b + 1, 2))
+        if xs[-1] != b:
+            xs.append(b)
+        if i % 2:
+            xs.reverse()
+        path.extend((x, yy) for x in xs)
+    print(f"{LOG} paint serpentine rows={len(rows)} pts={len(path)} "
+          f"y={ymin}..{ymax} x={bx0}..{bx1}")
+    sx, sy = m4e.client(session, *path[0])
+    winutil.user32.SetCursorPos(sx, sy)
+    time.sleep(0.7)
+    winutil.user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
+    time.sleep(0.10)
+    t0 = time.monotonic()
+    for x, yy in path:
+        sx, sy = m4e.client(session, x, yy)
+        winutil.user32.SetCursorPos(sx, sy)
+        time.sleep(0.02)
+    time.sleep(0.08)
+    winutil.user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+    time.sleep(1.0)
+    print(f"{LOG} paint done in {time.monotonic() - t0:.1f}s")
     return True
 
 
@@ -448,7 +479,7 @@ def main():
             return 1
         blob = m8x_193.blob_at(session, pt)
         print(f"{LOG} blob={blob} chosen_tile={best[0]}")
-        paint_grid(session, blob, best[0])
+        paint_serpentine(session, blob, best[0])
         try:
             import cv2
             img = __import__("m4e_mixing_paint",
@@ -475,15 +506,9 @@ def main():
         print(f"{LOG} prime_volume {old_pv!r}->{new_pv!r} ok={ok_pv} "
               f"row={pvtxt!r}")
         time.sleep(1.2)
-        # Wall type Rib via popup (best effort: default is already Rib)
-        try:
-            rw = c283.set_combo_row(
-                session, lambda t: "wall" in t and "type" in t, "rib",
-                "wall_type")
-            print(f"{LOG} wall_type={rw}")
-        except Exception as exc:  # noqa: BLE001
-            print(f"{LOG} wall_type err {exc!r}")
-        time.sleep(1.2)
+        # Width/Brim/Wall type/cone/filament/rib stay at their default target
+        # values; echo verifies them (re-selecting the same wall type combo
+        # resets Extra rib length to 0, so do not touch it here).
         try:
             from harness.anchors import capture_bgr
             import cv2
