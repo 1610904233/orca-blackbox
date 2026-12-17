@@ -171,15 +171,16 @@ def main():
         print(f"{LOG} mm_tab={mt}")
         time.sleep(1.0)
         try:
+            from harness import winutil
             wy, wtxt = c279.find_row_mid(session, lambda t: "wipe tower" in t)
             print(f"{LOG} wipe_tower_row y={wy} txt={wtxt!r}")
             if wy is not None:
                 rc = c279.row_controls(session, wy)
                 for c in rc:
+                    title = winutil.window_title(c["hwnd"])
                     print(f"{LOG} wipe_tower ctl cls={c['cls']!r} "
                           f"lx={c['lx']} text={c['text']!r} "
-                          f"title={__import__('harness.winutil',
-                                              fromlist=['window_title']).window_title(c['hwnd'])!r}")
+                          f"title={title!r}")
         except Exception as exc:  # noqa: BLE001
             print(f"{LOG} wipe_tower row err {exc!r}")
         # slice combo
