@@ -146,43 +146,90 @@ def paint_serpentine(session, blob, tile_pt):
     for yy in range(ymin, ymax + 1):
         if yy in row_bounds:
             prev = row_bounds[yy]
-            rows.append((yy, prev[0], prev[1]))
+            edges = (prev[0] + 1, prev[1] - 1)
+            if edges[1] < edges[0]:
+                mid = (prev[0] + prev[1]) // 2
+                edges = (mid, mid)
+            rows.append((yy, edges[0], edges[1]))
         elif prev is not None:
-            rows.append((yy, prev[0], prev[1]))
+            edges = (prev[0] + 1, prev[1] - 1)
+            if edges[1] < edges[0]:
+                mid = (prev[0] + prev[1]) // 2
+                edges = (mid, mid)
+            rows.append((yy, edges[0], edges[1]))
+    # pick a start point solidly inside the widest row
+    si = max(range(len(rows)), key=lambda i: (rows[i][2] - rows[i][1],
+                                              -abs(rows[i][0] - cy)))
+    ystart, xa0, xb0 = rows[si]
+    xmid = (xa0 + xb0) // 2
+    rowmask = mask[ystart - by0, :]
+    for off in range(0, max(2, (xb0 - xa0) // 2), 1):
+        for cand in (xmid, xmid - off, xmid + off):
+            if 0 <= cand - bx0 < len(rowmask) and rowmask[cand - bx0]:
+                xmid = cand
+                break
+        else:
+            continue
+        break
+    print(f"{LOG} paint rows={len(rows)} y={ymin}..{ymax} "
+          f"start=({xmid},{ystart}) si={si}")
+
+    def seg_xs(i):
+        _yy, a, b = rows[i]
+        xs = list(range(a, b + 1, 2))
+        if not xs or xs[-1] != b:
+            xs.append(b)
+        return xs
+
+    # stroke 1: start row right half + all rows above
+    up = [(xmid, ystart)]
+    xs = [x for x in seg_xs(si) if x > xmid]
+    up.extend((x, ystart) for x in xs)
+    side = 1
+    for i in range(si - 1, -1, -1):
+        xs = seg_xs(i)
+        if side == 1:
+            xs = list(reversed(xs))
+        up.extend((x, rows[i][0]) for x in xs)
+        side = -side
+    # stroke 2: start row left half + all rows below
+    down = [(xmid, ystart)]
+    xs = [x for x in seg_xs(si) if x < xmid]
+    xs.reverse()
+    down.extend((x, ystart) for x in xs)
+    side = -1
+    for i in range(si + 1, len(rows)):
+        xs = seg_xs(i)
+        if side == 1:
+            xs = list(reversed(xs))
+        down.extend((x, rows[i][0]) for x in xs)
+        side = -side
+
+    def run_drag(pts, label):
+        sx, sy = m4e.client(session, *pts[0])
+        winutil.user32.SetCursorPos(sx, sy)
+        time.sleep(1.0)
+        winutil.user32.mouse_event(0x0002, 0, 0, 0, 0)
+        time.sleep(0.12)
+        t0 = time.monotonic()
+        for x, yy in pts:
+            sx, sy = m4e.client(session, x, yy)
+            winutil.user32.SetCursorPos(sx, sy)
+            time.sleep(0.03)
+        time.sleep(0.10)
+        winutil.user32.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.8)
+        print(f"{LOG} paint {label} pts={len(pts)} "
+              f"in {time.monotonic() - t0:.1f}s")
+
     # select color tile once
     t1, t2 = m4e.client(session, *tile_pt)
     winutil.user32.SetCursorPos(t1, t2)
     time.sleep(0.25)
     winutil.real_click_screen(t1, t2)
     time.sleep(1.0)
-    # build serpentine path across every model pixel row (2px x-step)
-    path = []
-    for i, (yy, xa, xb) in enumerate(rows):
-        a, b = xa + 1, xb - 1
-        if b < a:
-            a = b = (xa + xb) // 2
-        xs = list(range(a, b + 1, 2))
-        if xs[-1] != b:
-            xs.append(b)
-        if i % 2:
-            xs.reverse()
-        path.extend((x, yy) for x in xs)
-    print(f"{LOG} paint serpentine rows={len(rows)} pts={len(path)} "
-          f"y={ymin}..{ymax} x={bx0}..{bx1}")
-    sx, sy = m4e.client(session, *path[0])
-    winutil.user32.SetCursorPos(sx, sy)
-    time.sleep(0.7)
-    winutil.user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
-    time.sleep(0.10)
-    t0 = time.monotonic()
-    for x, yy in path:
-        sx, sy = m4e.client(session, x, yy)
-        winutil.user32.SetCursorPos(sx, sy)
-        time.sleep(0.02)
-    time.sleep(0.08)
-    winutil.user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
-    time.sleep(1.0)
-    print(f"{LOG} paint done in {time.monotonic() - t0:.1f}s")
+    run_drag(up, "up")
+    run_drag(down, "down")
     return True
 
 
@@ -488,6 +535,16 @@ def main():
         except Exception as exc:  # noqa: BLE001
             print(f"{LOG} paint shot err {exc!r}")
         m8x_193.close_paint_gizmo(session, px)
+        time.sleep(1.0)
+        # 2.5.0 "No sparse layers" pre-slice clearance needs the model hull
+        # > 72.3mm (toolhead radius) away from the default prime tower.
+        # Move the model +X via Move gizmo Position X (default ~135 -> 175).
+        try:
+            moved = m7.op_gizmo_field(
+                session, lambda t: "move" in t, "position", 0, "175")
+            print(f"{LOG} move_object={moved}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"{LOG} move_object err {exc!r}")
         time.sleep(1.0)
         ok_dev = enable_developer_mode(session)
         print(f"{LOG} devmode ok={ok_dev}")
