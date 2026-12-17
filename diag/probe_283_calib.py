@@ -339,22 +339,43 @@ def ensure_two_filaments(session):
 
 def dismiss_memory_warning(session, tag=""):
     from harness import export_util, winutil, mixing_util
-    for cls, title, rect, hwnd in mixing_util.toplevel(session.pid):
-        if cls == "#32770" and "memory usage warning" in (title or "").lower():
-            kids = export_util._children_texts(hwnd)
-            print(f"{LOG} {tag} memory_warning kids="
-                  f"{[k[0] for k in kids]}")
-            for t, r, _ch in kids:
-                if "yes, continue" in t.strip().lower():
-                    cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-                    winutil.user32.SetCursorPos(cx, cy)
-                    time.sleep(0.2)
-                    winutil.real_click_screen(cx, cy)
-                    time.sleep(1.2)
-                    print(f"{LOG} {tag} dismissed Memory Usage Warning")
-                    return True
-            return False
-    return False
+    changed = False
+    for attempt in range(6):
+        hit = None
+        for cls, title, rect, hwnd in mixing_util.toplevel(session.pid):
+            if cls == "#32770" and "memory usage warning" in (title or "").lower():
+                hit = (rect, hwnd)
+                break
+        if not hit:
+            break
+        rect, hwnd = hit
+        kids = export_util._children_texts(hwnd)
+        print(f"{LOG} {tag} memory_warning attempt={attempt} kids="
+              f"{[k[0] for k in kids]}")
+        target = None
+        for t, r, ch in kids:
+            if "yes, continue" in t.strip().lower():
+                target = (r, ch)
+                break
+        if not target:
+            break
+        r, ch = target
+        cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        if attempt < 2:
+            winutil.user32.SetCursorPos(cx, cy)
+            time.sleep(0.2)
+            winutil.real_click_screen(cx, cy)
+        elif attempt < 4:
+            winutil.msg_click_screen(cx, cy)
+        else:
+            winutil.msg_click_screen(cx, cy, ch)
+        time.sleep(1.0)
+        changed = True
+    still = any(cls == "#32770" and
+                "memory usage warning" in (title or "").lower()
+                for cls, title, rect, hwnd in mixing_util.toplevel(session.pid))
+    print(f"{LOG} {tag} memory_warning changed={changed} still={still}")
+    return changed and not still
 
 
 def slice_export(session, path, tag):
