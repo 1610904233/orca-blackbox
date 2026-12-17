@@ -935,13 +935,13 @@ def main():
                 "single_extruder_multi_material": "0",
                 "idle_temperature": "0,0",
                 "nozzle_temperature": "220,220"}
-        echo_bad = {k: first_val(a1["echo"].get(k))
+        echo_bad = {k: a1["echo"].get(k)
                     for k, v in want.items()
-                    if first_val(a1["echo"].get(k)) != v}
+                    if (a1["echo"].get(k) or "").strip() != v}
         if a1["used"] != [1, 2]:
             echo_bad["used"] = a1["used"]
         results["G-code回读组合参数"] = (
-            f"PASS (echo={ {k: first_val(a1['echo'].get(k)) for k in want} }, "
+            f"PASS (echo={ {k: a1['echo'].get(k) for k in want} }, "
             f"used={a1['used']})"
             if not echo_bad else f"FAIL (bad={echo_bad})")
 
