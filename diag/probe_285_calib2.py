@@ -92,23 +92,64 @@ def set_signed_float_row(session, matcher, value, tag):
     time.sleep(0.2)
     neg = value.startswith("-")
     body = value[1:] if neg else value
-    if neg:
-        winutil._send_msg(h, 0x0102, ord("-"), 0)  # WM_CHAR '-'
-        time.sleep(0.2)
-    mdu._send_chars(body)
-    time.sleep(0.3)
+    # try direct WM_SETTEXT first (wx SpinCtrl text may filter typed '-')
+    import ctypes
+    u = ctypes.WinDLL("user32")
+    u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                               ctypes.c_void_p, ctypes.c_wchar_p]
+    u.SendMessageW.restype = ctypes.c_longlong
+    u.SendMessageW(h, 0x000C, None, value)
+    time.sleep(0.35)
     pre = mdu.edit_value(h)
-    print(f"{LOG} {tag} pre-enter value={pre!r}")
-    if not pre.startswith(value):
-        winutil._send_msg(h, 0x0102, 0x08, 0)
-        time.sleep(0.1)
-        winutil._send_msg(h, 0x0102, 0x08, 0)
-        time.sleep(0.1)
-        winutil.msg_text(h, value)
-        time.sleep(0.3)
-        print(f"{LOG} {tag} after msg_text={mdu.edit_value(h)!r}")
-    mdu._send_keys([(mdu.VK_RETURN, False), (mdu.VK_RETURN, True)])
-    time.sleep(0.6)
+    print(f"{LOG} {tag} after WM_SETTEXT value={pre!r}")
+    if pre.startswith(value):
+        mdu._send_keys([(mdu.VK_RETURN, False), (mdu.VK_RETURN, True)])
+        time.sleep(0.6)
+        new = mdu.edit_value(h)
+        print(f"{LOG} {tag} {old!r}->{new!r}")
+        if new and new.startswith(value):
+            return True, old, new, txt
+    # fallback: click spin up/down arrows until target reached
+    import probe_283_calib as c283
+    rc = c283.row_controls(session, y)
+    arrows = [c for c in rc if c["cls"] == "wxWindowNR"
+              and 10 <= c["w"] <= 20 and 8 <= c["h"] <= 16]
+    print(f"{LOG} {tag} arrows={[(c['lx'], c['ly'], c['rect']) for c in arrows]}")
+    if arrows:
+        arrows.sort(key=lambda c: c["ly"])
+        target_f = float(value)
+        cur = float(mdu.edit_value(h) or "nan") if mdu.edit_value(h) not in (None, "") else None
+        if cur is not None:
+            # pick direction: try first arrow
+            for ai in (0, len(arrows) - 1):
+                c = arrows[ai]
+                r = c["rect"]
+                cx2, cy2 = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+                winutil.user32.SetCursorPos(cx2, cy2)
+                time.sleep(0.1)
+                winutil.real_click_screen(cx2, cy2)
+                time.sleep(0.25)
+                nv = mdu.edit_value(h)
+                print(f"{LOG} {tag} arrow{ai} click -> {nv!r}")
+                try:
+                    nvf = float(nv)
+                except (TypeError, ValueError):
+                    continue
+                if (nvf > cur and target_f > cur) or (nvf < cur and target_f < cur):
+                    cur = nvf
+                    for _ in range(180):
+                        if abs(cur - target_f) < 1e-6:
+                            break
+                        winutil.real_click_screen(cx2, cy2)
+                        time.sleep(0.06)
+                        try:
+                            cur = float(mdu.edit_value(h))
+                        except (TypeError, ValueError):
+                            break
+                    break
+            print(f"{LOG} {tag} after arrow clicks value={mdu.edit_value(h)!r}")
+            mdu._send_keys([(mdu.VK_RETURN, False), (mdu.VK_RETURN, True)])
+            time.sleep(0.6)
     new = mdu.edit_value(h)
     print(f"{LOG} {tag} {old!r}->{new!r}")
     return bool(new and new.startswith(value)), old, new, txt
