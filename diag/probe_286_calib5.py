@@ -113,25 +113,25 @@ def main():
         m7.ensure_maximized(session)
         pt2 = m7.select_object_strict(session)
         print(f"{LOG} pt2={pt2} selected={m7.object_selected(session)}")
-        if pt2:
-            pal_ok2, px2 = m8x_193.open_paint_gizmo(session)
-            print(f"{LOG} pal2={pal_ok2}")
-            if pal_ok2:
-                tiles = m8x_193.palette_tile_points(session)
-                best = None
-                for tpt in tiles:
-                    col = m8x_193.region_rgb(session, tpt, r=3)
-                    d = m8x_193.rgb_dist(col, target) if col else 1e9
-                    if best is None or d < best[1]:
-                        best = (tpt, d)
-                blob2 = m8x_193.blob_at(session, pt2)
-                print(f"{LOG} blob2={blob2} best={best}")
-                if best:
-                    t283.paint_serpentine(session, blob2, best[0])
-                m8x_193.close_paint_gizmo(session, px2)
-                time.sleep(1.0)
-                if c283.slice_export(session, g2, "s2"):
-                    brief("s2_repainted", g2)
+        pt_use = pt2 or (1170, 527)
+        pal_ok2, px2 = m8x_193.open_paint_gizmo(session)
+        print(f"{LOG} pal2={pal_ok2}")
+        if pal_ok2:
+            tiles = m8x_193.palette_tile_points(session)
+            best = None
+            for tpt in tiles:
+                col = m8x_193.region_rgb(session, tpt, r=3)
+                d = m8x_193.rgb_dist(col, target) if col else 1e9
+                if best is None or d < best[1]:
+                    best = (tpt, d)
+            blob2 = m8x_193.blob_at(session, pt_use)
+            print(f"{LOG} blob2={blob2} best={best}")
+            if best:
+                t283.paint_serpentine(session, blob2, best[0])
+            m8x_193.close_paint_gizmo(session, px2)
+            time.sleep(1.0)
+            if c283.slice_export(session, g2, "s2"):
+                brief("s2_repainted", g2)
         print(f"{LOG} app alive={session.alive()}")
         return 0
     finally:
