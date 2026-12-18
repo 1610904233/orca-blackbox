@@ -151,6 +151,9 @@ def main():
             t283.paint_serpentine(session, blob, best[0])
         m8x_193.close_paint_gizmo(session, px)
         time.sleep(1.0)
+        # baseline slice after painting (final flow does this before settings)
+        if c283.slice_export(session, g0, "baseline"):
+            p286.report("baseline", g0)
         c238.switch_to_prepare(session)
         time.sleep(1.5)
         pp.ensure_advanced(session, want=True)
@@ -187,6 +190,10 @@ def main():
         if c283.slice_export(session, g1, "combo"):
             base = p286.report("baseline", g0) if g0.exists() else None
             combo = p286.report("combo", g1)
+            txt1 = g1.read_text(errors="replace")
+            fl = [ln.strip() for ln in txt1.splitlines()
+                  if "flush_into" in ln][:10]
+            print(f"{LOG} combo flush lines={fl}")
             if base:
                 print(f"{LOG} base tower_vol={base['tower_vol']}")
                 print(f"{LOG} combo tower_vol={combo['tower_vol']}")
