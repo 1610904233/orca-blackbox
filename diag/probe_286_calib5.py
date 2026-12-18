@@ -106,7 +106,10 @@ def main():
             a1 = brief("s1_after_flush_objects", g1)
         else:
             a1 = None
-        # try repaint
+        # try switching back to Global scope then repaint
+        print(f"{LOG} global scope="
+              f"{p286.click_scope(session, 'Global')}")
+        time.sleep(0.8)
         m7.ensure_maximized(session)
         pt2 = m7.select_object_strict(session)
         print(f"{LOG} pt2={pt2} selected={m7.object_selected(session)}")
