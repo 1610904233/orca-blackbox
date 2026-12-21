@@ -263,9 +263,9 @@ def toast_texts(session, out_dir):
     img = cv2.cvtColor(np.frombuffer(buf, np.uint8).reshape(sh, sw, 4),
                        cv2.COLOR_BGRA2BGR)
     cv2.imwrite(str(out_dir / "m8x_293_multi_error.png"), img)
-    raw_crop = img[750:970, 1450:1915]
+    raw_crop = img[700:1020, 1450:1915]
     raw = mdu.ocr_words_img(raw_crop, scale=3, psm=6)
-    red_crop = img[780:865, 1480:1915]
+    red_crop = img[680:820, 1500:1915]
     gray = cv2.cvtColor(red_crop, cv2.COLOR_BGR2GRAY)
     inv = cv2.cvtColor(255 - gray, cv2.COLOR_GRAY2BGR)
     red_inv = mdu.ocr_words_img(inv, scale=4, psm=6)
