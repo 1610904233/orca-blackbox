@@ -92,43 +92,40 @@ def make_compatible(session, dlg):
 def rec_badges(dlg):
     """Recommendation swatches below the 'Mixing Recommendations' title.
 
-    2.5.0 draws the recommendations as 24x24 colour blocks inside ONE custom
-    panel (no per-swatch child windows), so the old 22-26px wxWindowNR search
-    finds nothing. Capture that panel and return the chroma-blob rects in
-    screen coordinates; the first one is the 2-material recommendation."""
+    The swatches are owner-drawn inside the dialog content (no per-swatch
+    child windows); capture the whole dialog client and locate the coloured
+    blocks between the title and the fixed footer band. Works across the
+    12-15 panel layout and the tighter 12-20 layout (panel height ~90)."""
     import cv2
     import numpy as np
+    from harness import winutil
     hit = mdu.find_static(dlg, "Mixing Recommendations")
     if not hit:
         return []
     ft = mdu.footer_top(dlg)
-    ty1 = hit[1][3]
-    panel = None
-    for _t, c, r, h in mixing_util.children(dlg):
-        if c != "wxWindowNR" or not mdu.user32.IsWindowVisible(h):
-            continue
-        w, hh = r[2] - r[0], r[3] - r[1]
-        if (w > 200 and hh >= 60 and r[1] >= ty1 - 10
-                and (ft is None or r[3] <= ft + 2)):
-            panel = (r, h)
-            break
-    if panel is None:
+    ox, oy = winutil.client_to_screen(dlg, 0, 0)
+    img = mdu.hwnd_pixels(dlg)
+    h, w = img.shape[:2]
+    ty1 = hit[1][3] - oy
+    fy = (ft - oy) if ft is not None else (h - 70)
+    y0 = max(0, int(ty1) - 2)
+    y1 = min(h, int(fy) - 2)
+    if y1 <= y0:
         return []
-    (px0, py0, _px1, _py1), ph = panel
-    img = mdu.hwnd_pixels(ph)
-    spread = img.max(axis=2).astype(int) - img.min(axis=2).astype(int)
+    region = img[y0:y1, :]
+    spread = region.max(axis=2).astype(int) - region.min(axis=2).astype(int)
     mask = (spread > 40).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     n, _lbl, stats, _cents = cv2.connectedComponentsWithStats(mask, 8)
     out = []
-    for i in range(1, n):
-        area = int(stats[i, cv2.CC_STAT_AREA])
-        w = int(stats[i, cv2.CC_STAT_WIDTH])
-        hh = int(stats[i, cv2.CC_STAT_HEIGHT])
-        if 200 <= area <= 900 and 18 <= w <= 30 and 18 <= hh <= 30:
-            x0 = px0 + int(stats[i, cv2.CC_STAT_LEFT])
-            y0 = py0 + int(stats[i, cv2.CC_STAT_TOP])
-            out.append((x0, y0, x0 + w, y0 + hh))
+    for k in range(1, n):
+        area = int(stats[k, cv2.CC_STAT_AREA])
+        bw = int(stats[k, cv2.CC_STAT_WIDTH])
+        bh = int(stats[k, cv2.CC_STAT_HEIGHT])
+        if 150 <= area <= 1000 and 16 <= bw <= 32 and 16 <= bh <= 32:
+            x0 = ox + int(stats[k, cv2.CC_STAT_LEFT])
+            ys = oy + y0 + int(stats[k, cv2.CC_STAT_TOP])
+            out.append((x0, ys, x0 + bw, ys + bh))
     out.sort(key=lambda r: (r[1], r[0]))
     return out
 
