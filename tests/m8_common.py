@@ -487,6 +487,7 @@ def _picker_click_text(session, rows, needle, exact_word=False, limit=40,
         return t.replace("i", "l").replace("1", "l").replace("0", "o")
 
     norm_low = norm(low)
+    from difflib import SequenceMatcher
 
     # 厂商行：优先带 '>' 子菜单箭头、且不含分节标题/回显行（实测 '------ 垄 ABS @U1…' 会被误点）
     if startswith:
@@ -498,12 +499,30 @@ def _picker_click_text(session, rows, needle, exact_word=False, limit=40,
             continue
         if skip_echo and ("@" in tl or "nozzle" in tl):
             continue
+        # Hover tooltip lines ("Snapmaker PLA Silk @U1..."/"PLAS Snapmaker PLA
+        # Silk |") overlap the pane and carry the full preset name; clicking
+        # their y lands on another row (measured 12-21 on 12-20 build). Skip
+        # vendor-qualified tooltip rows when searching short pane names.
+        if not startswith and not exact_word:
+            if "@" in tl or "nozzle" in tl:
+                continue
+            if any(v in tl for v in ("snapmaker", "generic"))                     and not any(v in low for v in ("snapmaker", "generic")):
+                continue
+            if tl.endswith("|") and len(tl) > len(low) + 10:
+                continue
         if exact_word:
             ok = (tl == low)
         elif startswith:
             ok = tl.startswith(low) and len(tl) <= len(low) + 8
         else:
-            ok = (low in tl) or (norm_low and norm_low in norm(tl))
+            if low in tl or (norm_low and norm_low in norm(tl)):
+                ok = True
+            else:
+                # OCR splits/clips short rows ("PLASIk" for "PLA Silk");
+                # accept a high-similarity normalized match.
+                nt = norm(tl)
+                ok = bool(norm_low and nt
+                          and SequenceMatcher(None, norm_low, nt).ratio() >= 0.75)
         if not ok:
             continue
         cx = max(20, x) + 55
