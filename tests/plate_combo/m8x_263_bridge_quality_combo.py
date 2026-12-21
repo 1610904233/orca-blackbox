@@ -358,7 +358,12 @@ def collect_baseline(args, results, g0):
             "PASS" if st else "FAIL (enable support checkbox)")
         time.sleep(2.0)
         sliced = slice_and_wait(session, model_arrived=True, timeout_s=300)
+        from m8x_290_skirt_draft_shield_combo import dismiss_memory_warning
+        dismiss_memory_warning(session, "baseline")
         ok, _ = export_and_check(session, g0, timeout_s=120)
+        if not ok and dismiss_memory_warning(session, "baseline/export"):
+            time.sleep(0.8)
+            ok, _ = export_and_check(session, g0, timeout_s=120)
         txt = g0.read_text(errors="replace") if ok else ""
         echo, br, sup, supl, anc_segs = parse_gcode(txt)
         f = bridge_facts(br)
@@ -441,7 +446,12 @@ def collect_combo(args, results, g1):
         else:
             sliced = slice_and_wait(session, model_arrived=True,
                                     timeout_s=300)
+        from m8x_290_skirt_draft_shield_combo import dismiss_memory_warning
+        dismiss_memory_warning(session, "combo")
         ok, _ = export_and_check(session, g1, timeout_s=120)
+        if not ok and dismiss_memory_warning(session, "combo/export"):
+            time.sleep(0.8)
+            ok, _ = export_and_check(session, g1, timeout_s=120)
         txt = g1.read_text(errors="replace") if ok else ""
         echo, br, sup, supl, anc_segs = parse_gcode(txt)
         f = bridge_facts(br)
@@ -518,8 +528,8 @@ def main() -> int:
         else f"FAIL (E/mm {epm0}->{epm1}, "
              f"layers {len(f0.get('zs', []))}->{len(f1.get('zs', []))})")
     results["30mm 阈值条件（模型含>30mm桥段）"] = (
-        f"PASS (baseline max_seg={f0.get('max_seg'):.2f}, "
-        f"combo max_seg={f1.get('max_seg'):.2f}, "
+        f"PASS (baseline max_seg={(f0.get('max_seg') or 0.0):.2f}, "
+        f"combo max_seg={(f1.get('max_seg') or 0.0):.2f}, "
         f"support {sup0:.1f}->{sup1:.1f})"
         if (f0.get("max_seg") or 0) > 30.0 else
         f"FAIL (max_seg={f0.get('max_seg')})")

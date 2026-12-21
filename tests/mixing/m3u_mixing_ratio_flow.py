@@ -108,7 +108,7 @@ def rec_badges(dlg):
         if c != "wxWindowNR" or not mdu.user32.IsWindowVisible(h):
             continue
         w, hh = r[2] - r[0], r[3] - r[1]
-        if (w > 200 and hh > 100 and r[1] >= ty1 - 10
+        if (w > 200 and hh >= 60 and r[1] >= ty1 - 10
                 and (ft is None or r[3] <= ft + 2)):
             panel = (r, h)
             break

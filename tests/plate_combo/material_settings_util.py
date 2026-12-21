@@ -16,6 +16,7 @@
 #     typing updates it, and a real click on a blank dialog area fires
 #     wxEVT_KILL_FOCUS which writes the value back to the preset override.
 import ctypes
+import re
 import time
 
 LOG = "[matset]"
@@ -201,15 +202,52 @@ def cooling_rows(dlg):
 
 
 def find_cooling_rows(dlg):
-    thr_y = spd_y = None
+    """Locate the threshold combo and speed edit rows.
+
+    Newer builds wrap the labels over 2-3 OCR rows (e.g. "Overhang cooling
+    activation" / "50%" / "threshold"), so matching a single combined row
+    fails; anchor the percentage/value row to the nearby label block instead,
+    keeping the old single-row path as fallback."""
     rows = cooling_rows(dlg)
-    for y, txt in rows:
-        low = txt.lower()
-        if thr_y is None and "threshold" in low and "%" in low:
-            thr_y = y
-        if spd_y is None and "100" in low and "%" in low \
-                and "threshold" not in low and "for" not in low:
-            spd_y = y
+    thr_y = spd_y = None
+    pct_rows = [(y, txt) for y, txt in rows if "%" in txt]
+    label_ys = [y for y, txt in rows if "activation" in txt.lower()]
+    if not label_ys:
+        label_ys = [y for y, txt in rows
+                    if "threshold" in txt.lower() and "cooling" in txt.lower()]
+    if label_ys:
+        cands = [(y, txt) for y, txt in pct_rows
+                 if "for" not in txt.lower()
+                 and min(abs(y - ly) for ly in label_ys) <= 24]
+        if cands:
+            thr_y = min(cands,
+                        key=lambda yt: min(abs(yt[0] - ly) for ly in label_ys))[0]
+    if thr_y is None:
+        for y, txt in rows:
+            low = txt.lower()
+            if "threshold" in low and "%" in low:
+                thr_y = y
+                break
+    speed_label_ys = [y for y, txt in rows
+                      if ("external" in txt.lower()
+                          and ("overhang" in txt.lower()
+                               or "bridge" in txt.lower()))
+                      or "bridges fan speed" in txt.lower()]
+    if speed_label_ys:
+        lo, hi = min(speed_label_ys) - 16, max(speed_label_ys) + 16
+        num_rows = [(y, txt) for y, txt in rows
+                    if lo <= y <= hi and re.search(r"\d", txt)
+                    and "threshold" not in txt.lower()
+                    and "for" not in txt.lower()]
+        if num_rows:
+            mid = (min(speed_label_ys) + max(speed_label_ys)) / 2
+            spd_y = min(num_rows, key=lambda yt: abs(yt[0] - mid))[0]
+    if spd_y is None:
+        for y, txt in rows:
+            low = txt.lower()
+            if "100" in low and "%" in low                     and "threshold" not in low and "for" not in low:
+                spd_y = y
+                break
     return thr_y, spd_y, rows
 
 
