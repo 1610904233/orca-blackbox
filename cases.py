@@ -476,6 +476,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #292 已录屏确认
     },
+    "m8x_293_spiral_vase_single_wall_combo": {
+        "file": "tests/plate_combo/m8x_293_spiral_vase_single_wall_combo.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #293 待录屏确认
+    },
     "m8x_264_overhang_speed_combo": {
         "file": "tests/plate_combo/m8x_264_overhang_speed_combo.py",
         "milestone": "m8", "tier": "A",
