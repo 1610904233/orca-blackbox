@@ -195,6 +195,31 @@ def main() -> int:
         ])
         digits = {d for d in "1234"
                   if re.search(rf"(?<!\d){d}(?!\d)", seq_text)}
+        if digits != set("1234"):
+            # The small yellow "3" badge is often missed by the combined
+            # crop OCR; OCR each badge plus a slice of its label at 8x.
+            for row in names:
+                bx = row.rect.x - 45 - SETUP_REGION.x
+                by = row.rect.y - 12 - SETUP_REGION.y
+                if bx < 0 or by < 0:
+                    continue
+                badge = setup.crop(Rect(bx, by, 70, 36))
+                if badge.width <= 0 or badge.height <= 0:
+                    continue
+                for scale in (4, 8, 10):
+                    try:
+                        bws = recognize_text(upscale(badge, scale),
+                                             level="accurate")
+                    except Exception:
+                        continue
+                    for w in bws:
+                        for d in "1234":
+                            if re.search(rf"(?<!\d){d}(?!\d)", w.text):
+                                digits.add(d)
+                    if digits == set("1234"):
+                        break
+                if digits == set("1234"):
+                    break
         rep.check("#91 序号 1-4 可见", digits == set("1234"),
                   f"digits={sorted(digits)} ocr={seq_text!r}")
 
