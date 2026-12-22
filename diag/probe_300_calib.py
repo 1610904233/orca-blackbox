@@ -89,7 +89,7 @@ def main():
     import argparse
     import m7_common as m7
     import m8x_238_export_gcode_gate as c238
-    import m8x_277_support_enable_basic_combo as c277
+    import m8x_279_support_filament_combo as c277
     import m8x_286_flush_destination_combo as c286
     import m8x_290_skirt_draft_shield_combo as c290
     from harness import process_panel as pp, mixing_util
