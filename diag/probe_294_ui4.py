@@ -43,15 +43,11 @@ def main():
         for t,c,r,h,lx,ly in pp.kids(session):
             if 500 <= ly <= 620 and (c=="Edit" or "search" in t.lower() or t=="" ):
                 print(f"{LOG}  cls={c} text={t!r} lx={lx} ly={ly} w={r[2]-r[0]} h={r[3]-r[1]}")
-        # find Edit near top of process panel
-        edits=[(lx,ly,r,h) for t,c,r,h,lx,ly in pp.kids(session) if c=="Edit" and 500<=ly<=620]
-        print(f"{LOG} search edits={edits}")
-        if edits:
-            lx,ly,r,h=edits[0]
-            X,Y=winutil.client_to_screen(session.hwnd,lx+40,ly+12)
-            winutil.real_click_screen(X,Y); time.sleep(0.3)
-            mdu._send_chars("timelapse")
-            time.sleep(1.5)
+        # click the opened search Edit at lx~47 ly~567
+        X,Y=winutil.client_to_screen(session.hwnd,150,576)
+        winutil.real_click_screen(X,Y); time.sleep(0.4)
+        mdu._send_chars("timelapse")
+        time.sleep(2.0)
         print(f"{LOG} rows after search:")
         for y,t in c290.rows_now(session):
             print(f"{LOG}  {y}: {t!r}")
