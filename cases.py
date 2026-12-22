@@ -1166,6 +1166,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "TBD",
         "suite": None, "enabled": True,
     },
+    "probe_294_ps": {
+        "file": "diag/probe_294_ps.py",
+        "milestone": "m8", "tier": "TBD",
+        "suite": None, "enabled": True,
+    },
     "probe_265_cooling_ui": {
         "file": "diag/probe_265_cooling_ui.py",
         "milestone": "m8", "tier": "TBD",
