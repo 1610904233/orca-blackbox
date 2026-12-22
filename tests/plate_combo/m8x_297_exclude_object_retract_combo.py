@@ -414,7 +414,10 @@ def main() -> int:
         base_match = None
         if retained and b0:
             for name, info in b0["objs"].items():
-                if (info["ext"] == retained[1]["ext"]
+                # 同一对象几何以 bbox/路径长度/层数为主；微小 gap 分段数随
+                # 切片轮次可有少量波动（实测 6062 vs 6044，路径长差 1.2mm）
+                if (abs(info["ext"] - retained[1]["ext"])
+                        <= max(60, int(info["ext"] * 0.02))
                         and abs(info["len"] - retained[1]["len"]) <= 5.0
                         and all(abs(x - y) <= 0.05 for x, y in
                                 zip(info["bbox"], retained[1]["bbox"]))):
@@ -439,7 +442,8 @@ def main() -> int:
             f"{a1['starts']}/{a1['ends']}, retained={retained[0]} "
             f"{retained[1]['ext']}挤出/{retained[1]['len']:.1f}mm "
             f"bbox={[round(v,2) for v in retained[1]['bbox']]} "
-            f"== 基准 {base_match[0]!r})"
+            f"≈ 基准 {base_match[0]!r} "
+            f"({base_match[1]['ext']}挤出/{base_match[1]['len']:.1f}mm))"
             if ex_ok else
             f"FAIL (defs={a1['defines'] if a1 else None}, "
             f"names={a1['define_names'] if a1 else None}, "
