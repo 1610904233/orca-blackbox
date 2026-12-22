@@ -481,11 +481,6 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #293 已录屏确认
     },
-    "m8x_294_timelapse_regular_combo": {
-        "file": "tests/plate_combo/m8x_294_timelapse_regular_combo.py",
-        "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #294 待录屏确认
-    },
     "m8x_264_overhang_speed_combo": {
         "file": "tests/plate_combo/m8x_264_overhang_speed_combo.py",
         "milestone": "m8", "tier": "A",
