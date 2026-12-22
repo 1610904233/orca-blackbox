@@ -499,7 +499,7 @@ CASES: dict[str, dict] = {
     "m8x_300_subdivide_mesh_support_smoke": {
         "file": "tests/plate_combo/m8x_300_subdivide_mesh_support_smoke.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #300 待录屏确认
+        "suite": "regression", "enabled": True,  # #300 已录屏确认
     },
     "m8x_264_overhang_speed_combo": {
         "file": "tests/plate_combo/m8x_264_overhang_speed_combo.py",
