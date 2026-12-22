@@ -530,8 +530,8 @@ def main() -> int:
                     ("Cube_id_0_copy_0", "Cube_id_1_copy_0"))
             and "printing object Cube id:0 copy 0" in b1["body"]
             and "printing object Cube id:1 copy 0" in b1["body"]
-            and len(b1["starts"]) == len(b0["starts"])
-            and len(b1["ends"]) == len(b0["ends"])
+            and b1["starts"] == b0["starts"]
+            and b1["ends"] == b0["ends"]
             and len(b1["print_objs"]) == len(b0["print_objs"]))
         results["G-code包含注释和对象标签"] = (
             f"PASS (inline_comment {len(b0['inline_motion'])}→"
