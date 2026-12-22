@@ -501,6 +501,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #300 已录屏确认
     },
+    "m8x_301_subdivide_boolean_smoke": {
+        "file": "tests/plate_combo/m8x_301_subdivide_boolean_smoke.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #301 待录屏确认
+    },
     "m8x_264_overhang_speed_combo": {
         "file": "tests/plate_combo/m8x_264_overhang_speed_combo.py",
         "milestone": "m8", "tier": "A",
