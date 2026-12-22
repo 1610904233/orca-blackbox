@@ -337,7 +337,7 @@ def main() -> int:
                 if ok else
                 f"FAIL (info={inf}, expect={exp}, "
                 f"panel={res['words']})")
-            if op in ("union", "intersection"):
+            if op in ("union", "difference"):
                 # close any lingering boolean panel, then undo to restore pair
                 if panel_visible(session):
                     press_key(0x1B)
