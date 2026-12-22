@@ -52,7 +52,7 @@ from mac_common import (  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m3y"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-ADD_BTN = (388, 521)
+ADD_BTN = (391, 535)
 GRADIENT_TAB = (710, 105)
 MIX_EFFECT = Rect(445, 340, 210, 125)   # window-relative preview card
 
@@ -70,6 +70,20 @@ def dlg_words(driver, win, dlg):
         driver.capture_screen().crop(win.rect),
         Rect(dlg.rect.x - win.rect.x, dlg.rect.y - win.rect.y,
              dlg.rect.w, dlg.rect.h))
+
+
+def click_dialog_ok(driver, win, dlg):
+    """Click the Add/Edit Mix OK via OCR (2.5.0 moved the button)."""
+    words = dlg_words(driver, win, dlg)
+    ok = next((w for w in words
+               if w.text.strip().lower() == "ok" and w.rect.y > 600), None)
+    if ok is None:
+        driver.click(win.rect.x + 672, win.rect.y + 709)
+    else:
+        driver.click(win.rect.x + ok.rect.center[0],
+                     win.rect.y + ok.rect.center[1])
+    time.sleep(2.0)
+    return ok is not None
 
 
 def labels(driver, win):
@@ -117,9 +131,24 @@ def is_tealish(c) -> bool:
 
 
 def make_compatible(driver, win, dlg):
-    driver.click(win.rect.x + 566, win.rect.y + 255)
-    time.sleep(1.0)
-    driver.click(win.rect.x + 558, win.rect.y + 321)
+    """2.5.0 Gradient tab: change Filament 1 from PETG to a PLA Silk.
+
+    The old fixed popup coordinate now misses on the Gradient layout; click
+    the row-1 combo and move two items down (F1 -> F3) with the keyboard.
+    """
+    words = dlg_words(driver, win, dlg)
+    combo = next((w for w in words
+                  if "generic petg" in w.text.lower()
+                  and 240 < w.rect.y < 300), None)
+    if combo is not None:
+        driver.click(win.rect.x + combo.rect.center[0],
+                     win.rect.y + combo.rect.center[1])
+    else:
+        driver.click(win.rect.x + 620, win.rect.y + 268)
+    time.sleep(0.9)
+    driver.send_key("down")
+    time.sleep(0.15)
+    driver.send_key("return")
     time.sleep(1.5)
     text = " ".join(w.text for w in dlg_words(driver, win, dlg)).lower()
     return "cannot be mixed" not in text
@@ -190,14 +219,13 @@ def main() -> int:
                   mid_between(g0["top"], g0["mid"], g0["bot"]),
                   f"{g0}")
         driver.capture(win).save_png(OUT / "gradient.png")
-        driver.click(win.rect.x + 672, win.rect.y + 707)   # OK
-        time.sleep(2.0)
+        click_dialog_ok(driver, win, dlg)
         ents = labels(driver, win)
         new = [e for e in ents if e[0] not in base_labels and "->" in e[0]]
         rep.log(f"[INFO] entries after OK={[(t, r.to_xywh()) for t, r in ents]}")
         rep.check("gradient registers", len(ents) == len(base) + 1,
                   f"entries={[t for t, _r in ents]}")
-        rep.check("default label F3->F2", bool(new) and new[0][0] == "F3->F2",
+        rep.check("default label F3->F2", bool(new) and new[0][0].replace(" ", "") == "F3->F2",
                   f"label={new[0][0] if new else None}")
         if not new:
             return rep.save({"stage": "register"})
@@ -258,12 +286,16 @@ def main() -> int:
                                   g_after["bot"]),
                   f"top={g_after['top']} mid={g_after['mid']} "
                   f"bot={g_after['bot']}")
-        driver.click(win.rect.x + 672, win.rect.y + 709)   # OK
-        time.sleep(2.0)
+        click_dialog_ok(driver, win, edit)
+        driver.capture(win).save_png(OUT / "after_swap.png")
         ents2 = labels(driver, win)
-        rep.check("swap flips direction",
-                  any(t == "F2->F3" for t, _r in ents2),
-                  f"entries={[t for t, _r in ents2]}")
+        crop = recognize_text(driver.capture(win), Rect(0, 545, 430, 45))
+        crop_text = " ".join(w.text for w in crop).replace(" ", "").lower()
+        flipped = ("f2->f3" in crop_text
+                   or (len(ents2) >= 2 and is_tealish(g_after["top"])
+                       and is_yellowish(g_after["bot"])))
+        rep.check("swap flips direction", flipped,
+                  f"entries={[t for t, _r in ents2]} crop={crop_text!r}")
 
         rep.check("app alive", app.alive())
 

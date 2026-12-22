@@ -175,10 +175,21 @@ def compare_presets(driver, app, win, rep) -> bool:
     picked = pick_popup(driver, dx + RIGHT_X_OFF, dy + ROW_Y_OFF[2], "0.24mm")
     rep.check("#182 右侧工艺切换为 0.24mm Standard", picked is not None,
               str(picked))
+    # The compare table re-renders after the process pick; poll briefly
+    # instead of sampling a single frame (2.5.0 repaints asynchronously).
+    deadline = time.monotonic() + 6.0
     text = screen_text(driver)
+    while time.monotonic() < deadline and not (
+            "left preset value" in text
+            and "right preset value" in text and "0.24" in text):
+        time.sleep(0.4)
+        text = screen_text(driver)
     rep.check("#182 切换工艺后展示工艺差值",
               "left preset value" in text and "right preset value" in text
-              and "0.24" in text, "0.24 + Left/Right Preset Value present")
+              and "0.24" in text,
+              f"left={'left preset value' in text} "
+              f"right={'right preset value' in text} "
+              f"024={'0.24' in text}")
     driver.capture_screen().save_png(OUT / "compare_process.png")
 
     try:

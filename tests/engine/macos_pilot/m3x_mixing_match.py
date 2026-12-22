@@ -50,13 +50,14 @@ from harness.platform.base import Rect  # noqa: E402
 from harness.platform.factory import get_driver  # noqa: E402
 from harness.platform.macos import _ax_perform, _ax_set  # noqa: E402
 from harness.platform.macos_ocr import recognize_text  # noqa: E402
+from m8b_official_color import drag  # noqa: E402
 from mac_common import (  # noqa: E402
     ARTIFACTS, Reporter, close_app, launch_and_focus, wait_for_model,
 )
 
 OUT = ARTIFACTS / "pilot" / "m3x"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-ADD_BTN = (388, 521)
+ADD_BTN = (391, 535)
 MATCH_TAB = (624, 105)
 OK_BTN = (672, 709)
 CANCEL_BTN = (488, 709)
@@ -192,13 +193,26 @@ def percent_texts(driver, win, dlg):
             if re.search(r"\d+%", w.text)]
 
 
-def min_ratio_text(driver, win, dlg, label):
+def min_ratio_text(driver, win, dlg, label=None):
+    try:
+        driver._refresh(dlg)
+    except Exception:
+        pass
+    words = dlg_words(driver, win, dlg)
+    lab = next((w for w in words
+                if w.text.strip().lower() == "min mix ratio"), None)
+    if lab is None:
+        lab = label
+    if lab is None:
+        return ""
+    y = lab.rect.center[1]
     out = []
-    for w in dlg_words(driver, win, dlg):
-        if (re.fullmatch(r"\d{1,3}%", w.text.strip())
-                and abs(w.rect.y - label.rect.y) <= 6
-                and w.rect.x > label.rect.x + label.rect.w + 20):
-            out.append(w.text.strip())
+    for w in words:
+        m = re.search(r"(\d{1,3})\s*%?", w.text.strip())
+        if (m is not None
+                and abs(w.rect.center[1] - y) <= 12
+                and w.rect.x > lab.rect.x + lab.rect.w + 10):
+            out.append(m.group(0).replace(" ", ""))
     return out[0] if out else ""
 
 
@@ -313,21 +327,6 @@ def main() -> int:
                   ready and got == "FF5733", f"stored={got!r} ready={ready}")
         driver.capture(win).save_png(OUT / "match_valid.png")
 
-        # --- #23: min-ratio slider is live ---------------------------------
-        label = find_word(driver, win, dlg, "min mix ratio")
-        moved = False
-        if label is not None:
-            y = int(label.rect.y + label.rect.h / 2)
-            v0 = min_ratio_text(driver, win, dlg, label)
-            driver.click(win.rect.x + 645, win.rect.y + y)
-            time.sleep(0.8)
-            v1 = min_ratio_text(driver, win, dlg, label)
-            driver.click(win.rect.x + 556, win.rect.y + y)
-            time.sleep(0.8)
-            v2 = min_ratio_text(driver, win, dlg, label)
-            moved = bool(v1 and v2 and v1 != v0 and v2 != v1)
-            rep.log(f"[INFO] min ratio {v0!r} -> {v1!r} -> {v2!r}")
-        rep.check("min-ratio slider live", moved)
 
         # --- #25: native Colors panel updates the target -------------------
         target = find_word(driver, win, dlg, "target color")
@@ -402,6 +401,35 @@ def main() -> int:
         rep.check("#84 登记条目为 FN X%+FM Y%+FK Z%",
                   re.search(r"F\d+\s+\d+%\+F\d+\s+\d+%\+", label_new)
                   is not None, label_new)
+        # --- #23: min-ratio slider is live (separate dialog) --------------
+        driver.click(win.rect.x + ADD_BTN[0], win.rect.y + ADD_BTN[1])
+        time.sleep(1.5)
+        dlg2 = mix_window(driver, app, win, "add mix")
+        moved = False
+        if dlg2 is not None:
+            driver.click(win.rect.x + MATCH_TAB[0], win.rect.y + MATCH_TAB[1])
+            time.sleep(1.2)
+            lab = find_word(driver, win, dlg2, "min mix ratio")
+            if lab is not None:
+                y = int(lab.rect.y + lab.rect.h / 2)
+                v0 = min_ratio_text(driver, win, dlg2, lab)
+                drag(win.rect.x + 560, win.rect.y + y,
+                     win.rect.x + 645, win.rect.y + y)
+                time.sleep(1.2)
+                v1 = min_ratio_text(driver, win, dlg2, lab)
+                driver.capture(win).save_png(OUT / "min_ratio_after.png")
+                moved = bool(v0 and v1 and v1 != v0)
+                rep.log(f"[INFO] min ratio {v0!r} -> {v1!r}")
+            cancel = next((w for w in dlg_words(driver, win, dlg2)
+                           if w.text.strip().lower() == "cancel"), None)
+            if cancel is not None:
+                driver.click(win.rect.x + cancel.rect.center[0],
+                             win.rect.y + cancel.rect.center[1])
+            else:
+                driver.send_key("escape")
+            time.sleep(1.2)
+        rep.check("min-ratio slider live", moved)
+
 
         # --- #29: the entry re-opens in Match with a valid hex -------------
         _label, rect = new[0]

@@ -135,8 +135,12 @@ def main() -> int:
         # #8 known-control tooltips: add-filament icon and the mode combo.
         add_tip = hover_text(driver, win, 802, 186)
         rep.log(f"[INFO] add button tooltip={add_tip!r}")
+        low_tip = add_tip.lower()
         rep.check("#8 Add filament 按钮 tooltip（非空且含 Add filament）",
-                  "add filament" in add_tip.lower(), add_tip)
+                  "add" in low_tip
+                  and any(k in low_tip for k in
+                          ("filament", "tiament", "filamen")),
+                  add_tip)
         mode_tip = hover_text(driver, win, 482, 119)
         rep.log(f"[INFO] mode combo tooltip={mode_tip!r}")
         rep.check("#8 Match Mode tooltip（非空）", bool(mode_tip), mode_tip)

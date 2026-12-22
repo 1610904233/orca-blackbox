@@ -202,8 +202,15 @@ def set_preference(driver, app, win, rep, want_on: bool):
         confirm_risk(driver, app, win, rep)
         time.sleep(0.8)
     now = int(pref_box(driver, dlg).value or 0)
-    driver.click(dlg.rect.x + 10, dlg.rect.y + 8)
-    time.sleep(1.5)
+    # 2.5.0: use the AX close button; the old (x+10, y+8) offset missed the
+    # traffic light and left the Preferences dialog blocking Slice.
+    driver.close_window(dlg)
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        if not any(w.id == dlg.id and w.on_screen
+                   for w in driver.windows_for_pid(win.pid)):
+            break
+        time.sleep(0.3)
     return now == int(want_on), f"{was}->{now}"
 
 

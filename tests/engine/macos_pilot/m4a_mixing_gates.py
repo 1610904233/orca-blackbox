@@ -44,7 +44,7 @@ from mac_common import (  # noqa: E402
 OUT = ARTIFACTS / "pilot" / "m4a"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
 SIDEBAR = Rect(0, 390, 420, 210)
-TRASH_XY = (369, 374)  # Filaments title-row middle icon, window-relative
+TRASH_XY = (369, 385)  # Filaments title-row middle icon, window-relative (2.5.0)
 
 
 def _count_materials(frame) -> tuple[int, list[str]]:
@@ -78,6 +78,17 @@ def _press_warning_ok(driver, warn_win) -> bool:
         driver.click(warn_win.rect.x + cx, warn_win.rect.y + cy)
         time.sleep(1.0)
         return True
+    # 2.5.0 draws a small OK that OCR often misses; it sits ~95 px left of
+    # Cancel (same layout as the Edit Plate Name dialog).
+    cancel = next((w for w in words
+                   if w.text.strip().lower() == "cancel"), None)
+    if cancel is not None:
+        cx, cy = cancel.rect.center
+        print(f"[m4a] click warning OK left of Cancel at "
+              f"({warn_win.rect.x + cx - 95:.0f},{warn_win.rect.y + cy:.0f})")
+        driver.click(warn_win.rect.x + cx - 95, warn_win.rect.y + cy)
+        time.sleep(1.0)
+        return True
     print("[m4a] warning buttons OCR:", joined_text(words)[:300])
     return False
 
@@ -93,7 +104,8 @@ def _color_mixing_row_visible(driver, win) -> bool:
 
 
 def _add_one(driver, win) -> None:
-    driver.click(win.rect.x + 390, win.rect.y + 374)
+    # Filaments header "+" moved down with the rest of the row in 2.5.0.
+    driver.click(win.rect.x + 387, win.rect.y + 385)
 
 
 def _wait_material_count(driver, win, want: int, timeout_s: float = 8.0):

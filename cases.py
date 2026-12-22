@@ -1856,6 +1856,21 @@ for _name, _meta in MACOS_BASELINE.items():
     _meta.setdefault("platforms", ("macos",))
     _meta.setdefault("group", "engine")
 
+# Orca 2.5.0 product blockers.  All previously blocked cases are unblocked
+# as of 2026-12-05:
+# - the 3MF geometry-load bug was fixed in the replaced 2.5.0 build;
+# - m8x_201/m8x_202 plain Save Project works (the harness had moved the file
+#   away from the app's recorded path);
+# - m4a/m4d delete cascade works (stale trash/OK coordinates and one reversed
+#   assertion on the 1-filament Color Mixing row).
+# Keep the registry mechanism for future product bugs.
+MACOS_BLOCKED_250: dict[str, str] = {}
+
+
+def macos_blocked_cases() -> list[str]:
+    """macOS cases blocked by confirmed Orca 2.5.0 product bugs."""
+    return list(MACOS_BLOCKED_250)
+
 
 def _case_meta(name: str) -> dict:
     """Metadata for a Windows CASES entry or a macOS registry entry."""

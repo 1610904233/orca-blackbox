@@ -646,7 +646,9 @@ def main() -> int:
             time.sleep(1.0)
 
         # Gradient official card: Pastel Rainbow sku 34360.
-        grad = open_official(driver, app, win, point=(220, 414))
+        # 2.5.0: the two-column slot rows sit 12 px lower than 2.4.x; the
+        # clickable chip is x=216..228, y=418..434 (probed 2026-12-04).
+        grad = open_official(driver, app, win, point=(222, 426))
         grad_text = dialog_text(driver, win, grad) if grad else ""
         if grad is not None:
             driver.capture(win).save_png(OUT / "pastel_rainbow_card.png")
@@ -660,7 +662,8 @@ def main() -> int:
             close_card()
 
         # Dual-colour official card: Sunset Ember sku 34202.
-        dual = open_official(driver, app, win, point=(220, 448))
+        # 2.5.0: slot-2 chip moved to y=452..468.
+        dual = open_official(driver, app, win, point=(222, 460))
         dual_text = dialog_text(driver, win, dual) if dual else ""
         if dual is not None:
             driver.capture(win).save_png(OUT / "sunset_ember_card.png")

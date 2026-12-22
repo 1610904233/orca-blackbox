@@ -28,7 +28,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[3]       # repo root
 ENGINE = Path(__file__).resolve().parents[1]     # tests/engine
-for path in (str(HERE), str(ENGINE)):
+PILOTS = Path(__file__).resolve().parent         # tests/engine/macos_pilot
+for path in (str(HERE), str(ENGINE), str(PILOTS)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
@@ -41,6 +42,7 @@ from harness.platform.macos_ocr import recognize_text  # noqa: E402
 from mac_common import (  # noqa: E402
     ARTIFACTS, Reporter, close_app, dismiss_dialogs, launch_and_focus,
 )
+import m7b_new_project as m7b  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m8a"
 DEFAULT_MODEL = HERE / "fixtures" / "snapmates_nonmixed.3mf"
@@ -128,50 +130,63 @@ def _select_all(driver, win) -> bool:
     return driver.click_control(item)
 
 
-def _menu_items(driver, app, main_win):
-    items = []
-    for win in driver.windows_for_pid(app.pid):
-        if win.id == main_win.id or not win.on_screen:
-            continue
-        try:
-            items.extend(c for c in driver.controls(win)
-                         if c.role == "AXMenuItem")
-        except Exception:
-            continue
-    return items
-
-
 def _new_project(driver, app, win) -> bool:
-    """File > New Project; press Discard on the unsaved-changes dialog."""
+    """File > New Project, answering both unsaved-changes dialogs.
+
+    2.5.0 first asks about the unsaved *project* (Yes/No/Cancel -> No), then
+    may ask about modified *preset settings* (Transfer/Discard/Save ->
+    Discard).  The second dialog otherwise blocks every later action.
+    """
     item = driver.find_control(win, role="AXMenuItem", title="New Project",
                                timeout_s=4)
     if item is None or not item.enabled:
         return False
     driver.click_control(item)
-    time.sleep(1.5)
-    try:  # the dialog is a separate window: OCR the full screen
-        words = recognize_text(driver.capture_screen(), timeout_s=20)
-        discard = next((w for w in words
-                        if w.text.strip().lower() == "discard"), None)
-        if discard is not None:
-            driver.click(*discard.rect.center)
-            time.sleep(1.0)
-    except Exception:
-        pass
-    return True
+    deadline = time.monotonic() + 20.0
+    new_project = False
+    while time.monotonic() < deadline:
+        title = next((x.title for x in driver.windows_for_pid(app.pid)
+                      if x.id == win.id), "") or ""
+        if "untitled" in title.lower():
+            new_project = True
+        handled = False
+        for w in driver.windows_for_pid(app.pid):
+            if (not w.on_screen or w.id == win.id or w.rect.area < 20000):
+                continue
+            try:
+                words = recognize_text(
+                    driver.capture_screen().crop(w.rect), timeout_s=15)
+            except Exception:
+                continue
+            text = " ".join(x.text for x in words).lower()
+            if "creating a new project" in text or "transfer" in text:
+                target = next((x for x in words
+                               if x.text.strip().lower() == "discard"), None)
+            elif "unsaved changes" in text or "would you like to save" in text:
+                target = next((x for x in words
+                               if x.text.strip().lower() == "no"), None)
+            else:
+                continue
+            if target is not None:
+                driver.click(w.rect.x + target.rect.center[0],
+                             w.rect.y + target.rect.center[1])
+                time.sleep(1.5)
+                handled = True
+                break
+        if new_project and not handled:
+            return True
+        if not handled:
+            time.sleep(0.5)
+    return new_project
 
 
 def _add_primitive(driver, app, win, name: str) -> bool:
-    """Bed right-click -> Add Primitive > name (Cube/Cylinder/Sphere)."""
-    driver.click(win.rect.x + 1000, win.rect.y + 300, button="right")
-    time.sleep(0.8)
-    item = next((c for c in _menu_items(driver, app, win)
-                 if (c.title or "").strip().lower() == name.lower()), None)
-    if item is None:
-        return False
-    ok = driver.click_control(item)
-    time.sleep(1.2)
-    return ok
+    """Bed right-click -> Add Primitive > name (Cube/Cylinder/Sphere).
+
+    2.5.0 exposes submenu items in AX before the submenu opens; reuse m7b's
+    visible-item press instead of AXPress on a detached item.
+    """
+    return m7b._add_cube(driver, app, win, primitive=name)
 
 
 def _object_names(driver, win) -> set:

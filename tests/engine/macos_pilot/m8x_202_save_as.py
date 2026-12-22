@@ -41,12 +41,14 @@ for path in (str(HERE), str(ENGINE), str(PILOTS)):
 
 from harness.platform.factory import get_driver  # noqa: E402
 from mac_common import (  # noqa: E402
-    ARTIFACTS, Reporter, close_app, launch_and_focus,
+    ARTIFACTS, Reporter, close_app, find_saved_file, launch_and_focus,
 )
 import m7b_new_project as m7b  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m8x_202"
 DEFAULT_MODEL = HERE / "fixtures" / "snapmates_nonmixed.3mf"
+SAVE_ROOTS = [ARTIFACTS / "pilot", Path.home() / "Desktop",
+              Path.home() / "Documents", Path.home() / "Downloads"]
 
 
 def md5(path: Path) -> str:
@@ -126,6 +128,7 @@ def main() -> int:
     shutil.copy2(args.model, model)
     proj_a = work / "m8x_202_a.3mf"
     proj_b = work / "m8x_202_b.3mf"
+    saved_paths: list[Path] = []
 
     rep = Reporter(OUT)
     rep.log("=== m8x_202 macOS Save Project As ===")
@@ -149,27 +152,42 @@ def main() -> int:
         # --- 1) dirty + Save As A --------------------------------------
         rep.check("第一次改动（Add Cube）", dirty(driver, app, win, rep, "改动 1"))
         rep.check("打开另存为面板 A", open_save_as(driver, win, rep))
-        saved_a = driver.save_file_dialog(win, proj_a, default_dir=work)
-        a_md5 = md5(proj_a)
-        rep.check("另存为 A（生成新 3mf）", saved_a and bool(a_md5),
-                  f"size={proj_a.stat().st_size if proj_a.exists() else 0} "
-                  f"md5={a_md5[:8]}")
-        if not a_md5:
+        started_a = time.time()
+        driver.save_file_dialog(win, proj_a, default_dir=work,
+                                move_found=False)
+        actual_a = (driver.last_save_path
+                    or find_saved_file(proj_a, started_a, [work] + SAVE_ROOTS))
+        if actual_a is None:
+            rep.check("另存为 A（生成新 3mf）", False,
+                      f"requested={proj_a}")
             raise RuntimeError("save-as A produced no file")
+        proj_a = actual_a
+        saved_paths.append(proj_a)
+        a_md5 = md5(proj_a)
+        rep.check("另存为 A（生成新 3mf）", bool(a_md5),
+                  f"path={proj_a} size={proj_a.stat().st_size} "
+                  f"md5={a_md5[:8]}")
 
         # --- 2) dirty + Save As B; A must not change -------------------
         rep.check("第二次改动（Add Cube）", dirty(driver, app, win, rep, "改动 2"))
         rep.check("打开另存为面板 B", open_save_as(driver, win, rep))
-        saved_b = driver.save_file_dialog(win, proj_b, default_dir=work)
-        rep.check("另存为 B", saved_b and proj_b.exists(),
-                  f"size={proj_b.stat().st_size if proj_b.exists() else 0}")
+        started_b = time.time()
+        driver.save_file_dialog(win, proj_b, default_dir=work,
+                                move_found=False)
+        actual_b = (driver.last_save_path
+                    or find_saved_file(proj_b, started_b, [work] + SAVE_ROOTS))
+        if actual_b is None:
+            rep.check("另存为 B", False, f"requested={proj_b}")
+            raise RuntimeError("save-as B produced no file")
+        proj_b = actual_b
+        saved_paths.append(proj_b)
+        rep.check("另存为 B", True,
+                  f"path={proj_b} size={proj_b.stat().st_size}")
         rep.check("原项目文件 A 未被改动（MD5）", md5(proj_a) == a_md5,
                   f"A md5={md5(proj_a)[:8]}")
         title_b = title_of(driver, win)
         rep.check("当前项目指向 B（标题）",
                   "m8x_202_b" in (title_b or "").lower(), f"title={title_b!r}")
-        if not proj_b.exists():
-            raise RuntimeError("save-as B produced no file")
 
         # --- 3) dirty + plain Save Project -> B changes, A stays --------
         rep.check("第三次改动（Add Cube）", dirty(driver, app, win, rep, "改动 3"))
@@ -178,8 +196,11 @@ def main() -> int:
         rep.check("普通保存可用（已命名项目）",
                   item is not None and item.enabled,
                   f"enabled={getattr(item, 'enabled', None)}")
-        if item is not None:
-            driver.click_control(item)
+        # Cmd+S is the same save action; the native menu item's AXPress is
+        # missed frequently on 2.5.0.  It rewrites the project's real path.
+        driver.set_foreground(win)
+        time.sleep(0.4)
+        driver.send_key("s", modifiers=("cmd",))
         deadline = time.monotonic() + 20.0
         while time.monotonic() < deadline and md5(proj_b) == b_md5:
             time.sleep(0.5)
@@ -187,7 +208,8 @@ def main() -> int:
         a_changed = md5(proj_a) != a_md5
         rep.check("保存写入新文件 B（B 变、A 不变）",
                   b_changed and not a_changed,
-                  f"B_changed={b_changed} A_changed={a_changed}")
+                  f"B_changed={b_changed} A_changed={a_changed} "
+                  f"B={proj_b}")
 
         rep.check("app alive", app.alive())
     except Exception as exc:  # noqa: BLE001
@@ -201,6 +223,17 @@ def main() -> int:
                 rep.check("close", False, f"{type(exc).__name__}: {exc}")
         elif app is not None:
             rep.log(f"[INFO] --keep: app pid={app.pid} left running")
+        # Keep evidence under artifacts/ even when the shared save panel put
+        # the file on the Desktop (or a previous case's work folder).
+        for saved in saved_paths:
+            try:
+                if not saved.exists() or saved.parent == work:
+                    continue
+                shutil.copy2(saved, work / saved.name)
+                if ARTIFACTS not in saved.parents:
+                    saved.unlink()
+            except OSError:
+                pass
         exit_code = rep.save({"covered": ["#202"]})
     return exit_code
 

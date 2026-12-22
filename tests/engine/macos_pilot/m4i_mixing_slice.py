@@ -318,7 +318,7 @@ def main() -> int:
         rep.check("#89 侧栏展示 4 个混色方案",
                   len(ents) >= 4, f"entries={texts}")
         rep.check("#89 含渐变方案（F3->F2）",
-                  any("F3->F2" in t for t in texts), f"entries={texts}")
+                  any("F3->F2" in t.replace(" ", "") for t in texts), f"entries={texts}")
         driver.capture(win).save_png(OUT / "entries.png")
 
         painted = paint_mixed_strokes(driver, win)

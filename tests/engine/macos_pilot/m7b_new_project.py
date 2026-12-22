@@ -56,32 +56,70 @@ def _vp_colored(frame) -> float:
     return float((spread[y0:y1, x0:x1] > 24).mean())
 
 
-def _add_cube(driver, app, win) -> bool:
-    """Bed right-click -> AXPress the context-menu Cube item."""
-    driver.click(win.rect.x + 1000, win.rect.y + 300, button="right")
-    time.sleep(1.0)
-    for attempt in range(2):
+def _add_cube(driver, app, win, primitive: str = "Cube") -> bool:
+    """Bed right-click -> Add Primitive -> exact primitive.
+
+    2.5.0 exposes the submenu items in AX before the submenu is opened, so a
+    direct AXPress on the primitive can hit a detached item; open Add
+    Primitive first and press the visible item by its rect.
+    """
+    def menu_item(title, exact=True):
         for w in driver.windows_for_pid(app.pid):
             if w.id == win.id or not w.on_screen or w.rect.area < 1000:
                 continue
             try:
                 for c in driver.controls(w):
-                    if (c.role == "AXMenuItem"
-                            and "cube" in (c.title + " " + c.description).lower()):
-                        print(f"[m7b] AXPress Cube (id={w.id})")
-                        driver.click_control(c)
-                        time.sleep(1.2)
-                        return True
+                    if c.role != "AXMenuItem":
+                        continue
+                    t = (c.title or "").strip().lower()
+                    if (t == title) if exact else (title in t):
+                        return c
             except Exception:
                 continue
-        # The submenu may not be materialised until Add Primitive is clicked.
+        return None
+
+    def press(c):
+        if c is None:
+            return False
+        if c.rect is not None:
+            driver.click(c.rect.center[0], c.rect.center[1])
+        else:
+            driver.click_control(c)
+        return True
+
+    for pt in ((950, 500), (1000, 650), (800, 600), (1000, 300)):
+        driver.set_foreground(win)
+        time.sleep(0.3)
+        driver.click(win.rect.x + pt[0], win.rect.y + pt[1],
+                     button="right")
+        time.sleep(1.2)
+        parent = menu_item("add primitive")
+        if parent is None:
+            driver.send_key("escape")
+            time.sleep(0.4)
+            continue
+        print(f"[m7b] click Add Primitive @{pt}")
+        press(parent)
+        time.sleep(0.9)
+        target = menu_item(primitive.lower())
+        if target is not None:
+            print(f"[m7b] click {primitive}")
+            press(target)
+            time.sleep(2.0)
+            return True
         words = recognize_text(driver.capture(win))
         add = find_text(words, "add primitive")
-        if add is None:
-            break
-        driver.click(win.rect.x + add.rect.center[0],
-                     win.rect.y + add.rect.center[1])
-        time.sleep(0.8)
+        if add is not None:
+            driver.click(win.rect.x + add.rect.center[0],
+                         win.rect.y + add.rect.center[1])
+            time.sleep(0.9)
+            target = menu_item(primitive.lower())
+            if target is not None:
+                press(target)
+                time.sleep(2.0)
+                return True
+        driver.send_key("escape")
+        time.sleep(0.4)
     return False
 
 

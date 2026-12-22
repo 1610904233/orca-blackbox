@@ -48,7 +48,7 @@ from mac_common import (  # noqa: E402
 
 OUT = ARTIFACTS / "pilot" / "m3t"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
-ADD_BTN = (388, 521)
+ADD_BTN = (391, 535)
 OK_BTN = (672, 707)
 CANCEL_BTN = (488, 709)
 PREVIEW_CARD = Rect(585, 470, 150, 90)   # window-relative Mix Effect card

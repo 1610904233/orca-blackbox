@@ -197,7 +197,11 @@ def main() -> int:
         rep.check("Start Matching 可点击", start is not None)
         if start is None:
             return rep.save({"stage": "start"})
-        click_word(driver, win, start, 0.12)
+        # 2.5.0 finishes the match in ~0.5-1 s, so do not pause after the
+        # click: the immediate frame still shows the uncoloured Matched
+        # placeholder and the greyed Confirm/Rematch (probed 2026-12-04).
+        driver.click(win.rect.x + start.rect.center[0],
+                     win.rect.y + start.rect.center[1])
         mid = driver.capture(win)
         mid.save_png(OUT / "in_progress.png")
         mid_ws = recognize_text(mid.crop(Rect(

@@ -102,22 +102,9 @@ def main() -> int:
                   and m4d.scheme_present(driver, win),
                   f"rows={m4d.rows(driver, win)} "
                   f"scheme={m4d.scheme_present(driver, win)}")
-        driver.click(win.rect.x + m4d.ENTRY_DOTS[0],
-                     win.rect.y + m4d.ENTRY_DOTS[1])
-        time.sleep(1.0)
-        texts = [w.text.lower() for w in m4d.ocr_win(driver, win)]
-        rep.check("混色条目菜单（Edit/Merge with/Delete）",
-                  "edit" in texts and "merge with" in texts
-                  and "delete" in texts, str(texts[:8]))
-        driver.move(win.rect.x + 210, win.rect.y + 608)
-        time.sleep(1.5)
-        flyout = [w for w in m4d.ocr_win(driver, win)
-                  if w.rect.x > 340 and 600 < w.rect.y < 730]
-        rep.log(f"[INFO] Merge 目标={[(w.text, w.rect.to_xywh()) for w in flyout]}")
-        rep.check("Merge with 子菜单列出物理耗材", len(flyout) >= 2,
-                  f"targets={len(flyout)}")
-        driver.click(win.rect.x + 400, win.rect.y + 615)
-        time.sleep(2.0)
+        merged = m4d.merge_scheme_ax(driver, app, win, rep)
+        rep.check("混色条目菜单 → Merge with 合并", merged,
+                  f"merged={merged}")
         rep.check("合并后混色条目消失、物理耗材不变",
                   not m4d.scheme_present(driver, win)
                   and m4d.rows(driver, win) == 5,

@@ -157,8 +157,12 @@ def main() -> int:
         arr_mid = _view(mid)
 
         mixed_x, mixed_y = centers[-1]
+        # 2.5.0: the first click after a stroke can be swallowed by the chip
+        # hover tooltip; click again before stroking.
         driver.click(win.rect.x + mixed_x, win.rect.y + mixed_y)
-        time.sleep(0.6)
+        time.sleep(0.25)
+        driver.click(win.rect.x + mixed_x, win.rect.y + mixed_y)
+        time.sleep(0.8)
         drag(win.rect.x + x0 + 8, win.rect.y + row,
              win.rect.x + x1 - 8, win.rect.y + row, steps=16)
         time.sleep(1.0)

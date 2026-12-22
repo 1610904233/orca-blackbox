@@ -300,8 +300,16 @@ def main() -> int:
             set_field(driver, _idle2, "0")
         driver.capture(win).save_png(OUT / "editor_idle.png")
 
-        driver.click(dlg.rect.x + 10, dlg.rect.y + 8)
-        time.sleep(2.0)
+        # 2.5.0: the traffic-light close button sits lower than (x+10, y+8);
+        # use the AX close button and wait for the window to disappear.
+        driver.close_window(dlg)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            if not any(w.on_screen and "material settings" in
+                       (w.title or "").lower()
+                       for w in driver.windows_for_pid(app.pid)):
+                break
+            time.sleep(0.3)
         rep.check("#137 耗材编辑器已关闭",
                   not any(w.on_screen and "material settings" in
                           (w.title or "").lower()

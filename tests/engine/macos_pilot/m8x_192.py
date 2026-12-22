@@ -91,15 +91,18 @@ def save_project(driver, win, rep, path: Path) -> bool:
 
 
 def paste(driver, win, x, y, text, rep):
-    driver.click(win.rect.x + x, win.rect.y + y)
-    time.sleep(0.4)
-    pb = AppKit.NSPasteboard.generalPasteboard()
-    pb.clearContents()
-    pb.setString_forType_(text, AppKit.NSPasteboardTypeString)
-    driver.send_key("a", modifiers=("cmd",))
+    driver.set_foreground(win)
     time.sleep(0.2)
-    driver.send_key("v", modifiers=("cmd",))
-    time.sleep(0.4)
+    driver.click(win.rect.x + x, win.rect.y + y)
+    time.sleep(0.3)
+    # 2.5.0 custom spin field ignores Cmd+A/Cmd+V; clear and type.
+    for _ in range(10):
+        driver.send_key("backspace")
+    time.sleep(0.15)
+    for ch in text:
+        driver.send_key(ch)
+        time.sleep(0.05)
+    time.sleep(0.2)
     driver.send_key("return")
     time.sleep(1.2)
     values = [w.text for w in recognize_text(driver.capture(win))

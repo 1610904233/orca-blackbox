@@ -65,7 +65,8 @@ OUT = ARTIFACTS / "pilot" / "m3m"
 DEFAULT_MODEL = HERE / "fixtures" / "mixed_filament_test.3mf"
 MINUS_XY = (784, 186)
 PLUS_XY = (802, 186)
-MIX_ENTRY = re.compile(r"[Ff]\d+\s+\d+(?:\.\d+)?%")
+MIX_ENTRY = re.compile(
+    r"[Ff]\d+\s+\d+(?:\.\d+)?%|[Ff]\d+\s*(?:→|->)\s*[Ff]\d+")
 
 
 def mixing_window(driver, app, win):
@@ -205,6 +206,12 @@ def parse_mix_entries(texts: list[str]):
         pairs = [(int(i), float(p)) for i, p in re.findall(
             r"[Ff](\d+)\s+(\d+(?:\.\d+)?)%", text)]
         if len(pairs) < 2:
+            # 2.5.0 (new build) renders 3-filament mixes as "F1 -> F3 -> F4"
+            # without percentages in the sidebar; still a three-colour row.
+            if re.search(r"→|->", text):
+                ids = re.findall(r"[Ff](\d+)", text)
+                if len(ids) >= 3:
+                    out.append((text, "three", []))
             continue
         total = sum(p for _i, p in pairs)
         three = len(pairs) >= 3 or total < 99.0
@@ -411,6 +418,9 @@ def gamut_phase(driver, datadir: Path, model: Path, rep, tag: str = "",
                             f"parsed={parsed}")
         bad = []
         for entry_text, kind, comps in parsed:
+            if not comps:
+                # Arrow-format three-colour row: no percentages displayed.
+                continue
             lo, hi = (15.0, 85.0) if kind == "two" else (15.0, 70.0)
             total = sum(comps)
             if abs(total - 100.0) > 1.5:

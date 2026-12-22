@@ -45,6 +45,7 @@ import ApplicationServices as AS  # noqa: E402
 
 from harness.platform.factory import get_driver  # noqa: E402
 from harness.platform.macos import _ax_perform, _ax_set  # noqa: E402
+from harness.platform.macos_ocr import recognize_text  # noqa: E402
 from mac_common import (  # noqa: E402
     ARTIFACTS, Reporter, close_app, launch_and_focus, slice_and_export,
     wait_for_model,
@@ -68,16 +69,31 @@ def open_material_settings(driver, app, win):
     return None
 
 
-def vitr_field(driver, dlg):
-    for c in driver.controls(dlg):
-        if (c.role == "AXTextField" and c.rect is not None
-                and c.rect.x < 900 and 300 <= c.rect.y <= 340):
-            return c
-    return None
+def vitr_field(driver, win, dlg):
+    """AX rects are screen coords; pair the field with its OCR label.
+
+    2.5.0 moved the basic-information block down: the old
+    ``x<900 and 300<=y<=340`` filter matched Diameter (y=302) before
+    Softening (y=330), so the case was editing the diameter value.
+    """
+    fields = [c for c in driver.controls(dlg)
+              if c.role == "AXTextField" and c.rect is not None]
+    label = next((w for w in recognize_text(driver.capture(win))
+                  if "softening temperature" in w.text.lower()), None)
+    if label is None:
+        # Same column as Type/Diameter/Softening/Idle, third row.
+        basic = [c for c in fields
+                 if c.rect.x < 900 and 260 <= c.rect.y <= 380]
+        return basic[2] if len(basic) > 2 else None
+    lx = win.rect.x + label.rect.center[0]
+    ly = win.rect.y + label.rect.center[1]
+    candidates = [c for c in fields if c.rect.x > lx + 40]
+    return min(candidates, key=lambda c: abs(c.rect.center[1] - ly),
+               default=None)
 
 
-def set_softening(driver, dlg, value: str, rep) -> str:
-    fld = vitr_field(driver, dlg)
+def set_softening(driver, win, dlg, value: str, rep) -> str:
+    fld = vitr_field(driver, win, dlg)
     if fld is None or fld.handle is None:
         return "field not found"
     rep.log(f"[INFO] softening before={fld.value!r} actions={fld.actions}")
@@ -86,18 +102,24 @@ def set_softening(driver, dlg, value: str, rep) -> str:
     if "AXConfirm" in (fld.actions or ()):
         _ax_perform(fld.handle, "AXConfirm")
     time.sleep(1.0)
-    fld2 = vitr_field(driver, dlg)
+    fld2 = vitr_field(driver, win, dlg)
     after = str(fld2.value) if fld2 is not None else None
     rep.log(f"[INFO] softening after={after!r}")
     return after or ""
 
 
 def close_dialog(driver, app, win, dlg) -> bool:
-    driver.click(dlg.rect.x + 10, dlg.rect.y + 8)
-    time.sleep(1.5)
-    return not any(
-        w.on_screen and "material settings" in (w.title or "").lower()
-        for w in driver.windows_for_pid(win.pid))
+    # 2.5.0: the traffic-light close button sits lower than (x+10, y+8);
+    # use the AX close button and wait for the window to disappear.
+    driver.close_window(dlg)
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        if not any(w.on_screen
+                   and "material settings" in (w.title or "").lower()
+                   for w in driver.windows_for_pid(win.pid)):
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def vitr_line(path: Path):
@@ -166,7 +188,7 @@ def main() -> int:
                   dlg.rect.to_xywh() if dlg else "")
         if dlg is None:
             return rep.save({"stage": "dialog-a"})
-        val = set_softening(driver, dlg, "50", rep)
+        val = set_softening(driver, win, dlg, "50", rep)
         rep.check("A 软化温度设为 50", val == "50", f"readback={val!r}")
         rep.check("A 关闭编辑器", close_dialog(driver, app, win, dlg))
         if not slice_and_export(driver, win, rep, g_a, roots):
@@ -190,7 +212,7 @@ def main() -> int:
         rep.check("B 重新打开 Material settings", dlg2 is not None)
         if dlg2 is None:
             return rep.save({"stage": "dialog-b"})
-        val2 = set_softening(driver, dlg2, "80", rep)
+        val2 = set_softening(driver, win, dlg2, "80", rep)
         rep.check("B 软化温度设为 80", val2 == "80", f"readback={val2!r}")
         rep.check("B 关闭编辑器", close_dialog(driver, app, win, dlg2))
         if not slice_and_export(driver, win, rep, g_b, roots):
