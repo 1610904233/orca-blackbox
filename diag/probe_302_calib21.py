@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# probe_302_calib21.py — identify active window after Gap dblclick; test SendInput unicode/keybd_event with scan/WM_CHAR on active.
+# probe_302_calib21.py — test input channels on focused Gap field.
 import sys, time, ctypes
 import ctypes.wintypes as wt
 from pathlib import Path
@@ -42,51 +42,45 @@ def main():
             return img
         def cls(h):
             cb=ctypes.create_unicode_buffer(128); winutil.user32.GetClassNameW(h,cb,128); return cb.value
-        def txt(h):
-            cb=ctypes.create_unicode_buffer(256); winutil.user32.GetWindowTextW(h,cb,256); return cb.value
         def rc(h):
             r=wt.RECT(); winutil.user32.GetWindowRect(h,ctypes.byref(r)); return (r.left,r.top,r.right,r.bottom)
-        def info(h):
-            if not h: return None
-            return (h,cls(h),txt(h),rc(h),winutil.user32.GetWindowThreadProcessId(h,None))
-        def toplevels():
-            out=[]
-            cb=ctypes.WINFUNCTYPE(wt.BOOL,wt.HWND,wt.LPARAM)(lambda h,_: (out.append(h),True)[1])
-            winutil.user32.EnumWindows(cb,0)
-            return [info(h) for h in out if winutil.user32.IsWindowVisible(h) and winutil.user32.GetWindowThreadProcessId(h,None)==s.pid]
+        def pinfo(h):
+            return (h,cls(h),rc(h)) if h else None
         for i in range(2):
             winutil.user32.SetCursorPos(1454,423); time.sleep(0.25)
             winutil.real_click_screen(1454,423,hold_ms=130); time.sleep(0.9)
-        print(f"{LOG} fg_before={info(winutil.user32.GetForegroundWindow())}")
-        print(f"{LOG} tops={toplevels()}")
+        print(f"{LOG} fg_before={pinfo(winutil.user32.GetForegroundWindow())}")
         def dbl(force=False):
             if force:
                 print(f"{LOG} force={winutil.force_set_foreground(s.hwnd)}"); time.sleep(0.3)
             winutil.user32.SetCursorPos(1440,453); time.sleep(0.2)
             winutil.real_click_screen(1440,453,hold_ms=70); time.sleep(0.08)
             winutil.real_click_screen(1440,453,hold_ms=70); time.sleep(0.7)
-        def state(tag):
-            fg=winutil.user32.GetForegroundWindow()
-            print(f"{LOG} {tag} fg={info(fg)} px={cv2.imread(str(out_dir/f'probe302u_{tag}.png'))[448,1415].tolist()}")
-        # A: dbl (no force) + SendInput unicode '8'
-        dbl(); print(f"{LOG} after_dbl_fg={info(winutil.user32.GetForegroundWindow())}")
-        mdu._send_chars("8"); time.sleep(0.5); shot("A_sendinput.png"); state("A_sendinput")
-        # B: dbl (force) + SendInput unicode '8'
-        dbl(force=True); print(f"{LOG} after_dbl_fg_B={info(winutil.user32.GetForegroundWindow())}")
-        mdu._send_chars("8"); time.sleep(0.5); shot("B_force_sendinput.png"); state("B_force_sendinput")
-        # C: dbl + keybd_event with proper scan code
-        dbl(); sc=winutil.user32.MapVirtualKeyW(0x38,0)
-        print(f"{LOG} C scan={sc} fg={info(winutil.user32.GetForegroundWindow())}")
+        def snap(tag):
+            img=shot(f"probe302w_{tag}.png")
+            px=img[448,1415].tolist()
+            crop=img[438:472,1405:1480]
+            ws=mdu.ocr_words_img(crop,scale=4,psm=6)
+            print(f"{LOG} {tag} px={px} gap={[w[0] for w in ws]} fg={pinfo(winutil.user32.GetForegroundWindow())}")
+        # A: SendInput unicode immediately after dbl
+        dbl(); mdu._send_chars("8"); time.sleep(0.5); snap("A_sendinput")
+        # B: keybd_event with scan code
+        dbl(); sc=winutil.user32.MapVirtualKeyW(0x38,0); print(f"{LOG} B scan={sc}")
         winutil.user32.keybd_event(0x38,sc,0,0); time.sleep(0.05)
-        winutil.user32.keybd_event(0x38,sc,2,0); time.sleep(0.5)
-        shot("C_keybd_scan.png"); state("C_keybd_scan")
-        # D: dbl + WM_KEYDOWN/WM_CHAR to active fg hwnd
-        dbl(); fg=winutil.user32.GetForegroundWindow(); canvas=winutil.deepest_child_at(s.hwnd,1440,453)
-        print(f"{LOG} D fg={info(fg)} canvas={info(canvas)}")
+        winutil.user32.keybd_event(0x38,sc,2,0); time.sleep(0.5); snap("B_keybd_scan")
+        # C: keybd_event scan=0 (recipe5)
+        dbl(); winutil.user32.keybd_event(0x38,0,0,0); time.sleep(0.05)
+        winutil.user32.keybd_event(0x38,0,2,0); time.sleep(0.5); snap("C_keybd_scan0")
+        # D: WM_KEYDOWN+WM_CHAR+WM_KEYUP to canvas
+        dbl(); canvas=winutil.deepest_child_at(s.hwnd,1440,453)
+        print(f"{LOG} D canvas={pinfo(canvas)}")
         winutil._send_msg(canvas,WM_KEYDOWN,0x38,0); time.sleep(0.05)
         winutil._send_msg(canvas,WM_CHAR,ord('8'),0); time.sleep(0.05)
-        winutil._send_msg(canvas,WM_KEYUP,0x38,0); time.sleep(0.5)
-        shot("D_keydown_char.png"); state("D_keydown_char")
+        winutil._send_msg(canvas,WM_KEYUP,0x38,0); time.sleep(0.5); snap("D_keydown_char")
+        # E: dbl + Ctrl+A + paste via SendInput
+        dbl(); winutil.set_clipboard_text("8")
+        mdu._send_keys([(0x11,False),(0x41,False),(0x41,True),(0x11,True)]); time.sleep(0.15)
+        mdu._send_keys([(0x11,False),(0x56,False),(0x56,True),(0x11,True)]); time.sleep(0.5); snap("E_ctrla_paste")
         return 0
     finally:
         s.close(); print(f"{LOG} closed")
