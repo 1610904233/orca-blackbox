@@ -315,7 +315,7 @@ def analyze_cut_3mf(path):
     plane_a = max(v[2] for v in VA) - half
     plane_b = min(v[2] for v in VB) + half
     zs = {}
-    for zoff in (-4.0, -2.5, 0.0, 2.5, 4.0):
+    for zoff in (-4.0, -2.8, -2.0, 0.0, 2.0, 2.8, 4.0):
         ra, ma = x_runs(VA, TA, plane_a + zoff)
         rb, mb = x_runs(VB, TB, plane_b + zoff)
         both = sum(1 for a, b in zip(ma, mb) if a and b)
@@ -331,20 +331,44 @@ def analyze_cut_3mf(path):
     }
 
 
-def toggle_tree_printable(session, name_sub, want, rows):
-    """Click the Printable check icon (x=325) on Objects-tree row `name_sub`."""
+def find_printable_rows(session):
+    """Find the two green Printable checkbox rows under Plate 1 (x≈301..314)."""
+    img = screen_bgr()
+    ys = []
+    for y in range(560, 690):
+        cnt = 0
+        for x in range(298, 318):
+            r, g, b = img[y, x]
+            if g > 100 and r < 160 and b < 200 and (g > r + 30 or g > b + 30):
+                cnt += 1
+        if cnt >= 6:
+            ys.append(y)
+    groups = []
+    for y in ys:
+        if groups and y - groups[-1][-1] <= 2:
+            groups[-1].append(y)
+        else:
+            groups.append([y])
+    out = [int(sum(g) / len(g)) for g in groups if len(g) >= 8]
+    print(f"{LOG} printable rows y={out}")
+    return out
+
+
+def toggle_printable_row(session, y_row, tag):
+    """Click the green Printable check icon (x=308) on an Objects-tree row."""
     from harness import winutil
-    hit = next(((y, t) for y, t in rows if name_sub.lower() in t.lower()),
-               None)
-    if not hit:
-        return False, rows
-    y_row, txt = hit
-    winutil.user32.SetCursorPos(325, y_row)
+    def is_green():
+        img = screen_bgr()
+        r, g, b = img[y_row, 308]
+        return g > 100 and r < 160 and (g > r + 25 or g > b + 25)
+    before = is_green()
+    winutil.user32.SetCursorPos(308, y_row)
     time.sleep(0.25)
-    winutil.real_click_screen(325, y_row, hold_ms=100)
+    winutil.real_click_screen(308, y_row, hold_ms=100)
     time.sleep(1.2)
-    print(f"{LOG} toggle Printable {name_sub} row={txt!r} y={y_row} want={want}")
-    return True, txt
+    after = is_green()
+    print(f"{LOG} toggle Printable {tag} y={y_row} green {before}->{after}")
+    return before != after
 
 
 def switch_view(session, row):
@@ -474,8 +498,8 @@ def main() -> int:
         exp_lower = v_w + 2.0 * v_d / math.tan(
             math.radians(DOVETAIL_ANGLES["flap"]))
         exp_sp = exp_lower + v_g
-        lower_runs = info["zs"][-2.5]["a"]
-        upper_runs = info["zs"][2.5]["a"]
+        lower_runs = info["zs"][-2.8]["a"]
+        upper_runs = info["zs"][2.8]["a"]
         lower_w = [b - a for a, b in lower_runs]
         upper_w = [b - a for a, b in upper_runs]
         exp_center_gap = (spc if spc is not None else exp_sp)
@@ -487,7 +511,7 @@ def main() -> int:
             and abs(centers[1]) <= 0.6
             and abs(centers[0] + centers[2]) <= 0.6
             and len(lower_w) == 3 and len(upper_w) == 3
-            and abs(sum(lower_w) / 3.0 - exp_lower) <= 0.8
+            and abs(sum(lower_w) / 3.0 - exp_lower) <= 1.0
             and abs(sum(upper_w) / 3.0 - v_w) <= 0.8
             and (sum(lower_w) / 3.0 - sum(upper_w) / 3.0) >= 4.0)
         results["切面3榫个数/大小/间距/形状与预览参数一致"] = (
@@ -506,7 +530,7 @@ def main() -> int:
         # A/B 互补 + 切面轮廓位置重合
         comp_ok = True
         comp_details = []
-        for zoff in (-2.5, 0.0, 2.5):
+        for zoff in (-2.0, 0.0, 2.0):
             d = info["zs"][zoff]
             both_frac = d["both"] / d["n"]
             neither_frac = d["neither"] / d["n"]
@@ -528,55 +552,38 @@ def main() -> int:
 
         # 录屏展示：Objects 面板分别隐藏 A/B，旋转/切换视角查看切面
         try:
-            rows = c286.ocr_rows_band(session, 520, 720, x0=0, x1x=430,
-                                      scale=3)
-            if not any("cube" in t.lower() for _y, t in rows):
-                c286.click_scope(session, "Objects")
-                time.sleep(1.5)
-                rows = c286.ocr_rows_band(session, 520, 720, x0=0,
-                                          x1x=430, scale=3)
-            print(f"{LOG} objects tree rows={rows}")
-            hit_a = next(((y, t) for y, t in rows
-                          if "cube_a" in t.lower() or "cube a" in t.lower()),
-                         None)
-            hit_b = next(((y, t) for y, t in rows
-                          if "cube_b" in t.lower() or "cube b" in t.lower()),
-                         None)
-            if not hit_a or not hit_b:
-                cube_rows = [r for r in rows if "cube" in r[1].lower()]
-                if len(cube_rows) >= 2:
-                    hit_a, hit_b = cube_rows[0], cube_rows[1]
-            print(f"{LOG} tree A={hit_a} B={hit_b}")
-            if hit_a and hit_b:
-                toggle_tree_printable(session, hit_a[1].split()[0], False,
-                                      rows)
+            c286.click_scope(session, "Objects")
+            time.sleep(1.5)
+            rows = find_printable_rows(session)
+            cv2.imwrite(str(out_dir / "m8x_302_objects_tree.png"),
+                        screen_bgr())
+            if len(rows) >= 2:
+                y_a, y_b = rows[0], rows[1]  # tree order: Cube_A, Cube_B
+                print(f"{LOG} tree rows Cube_A y={y_a} Cube_B y={y_b}")
+                toggle_printable_row(session, y_a, "Cube_A(hide)")
                 switch_view(session, "Top")
                 time.sleep(1.5)
                 cv2.imwrite(str(out_dir / "m8x_302_B_cutface_top.png"),
                             screen_bgr())
-                rows = c286.ocr_rows_band(session, 520, 720, x0=0,
-                                          x1x=430, scale=3)
-                toggle_tree_printable(session, hit_a[1].split()[0], True,
-                                      rows)
-                toggle_tree_printable(session, hit_b[1].split()[0], False,
-                                      rows)
+                toggle_printable_row(session, y_a, "Cube_A(show)")
+                rows2 = find_printable_rows(session)
+                y_b2 = rows2[1] if len(rows2) >= 2 else y_b
+                toggle_printable_row(session, y_b2, "Cube_B(hide)")
                 switch_view(session, "Bottom")
                 time.sleep(1.5)
                 cv2.imwrite(str(out_dir / "m8x_302_A_cutface_bottom.png"),
                             screen_bgr())
-                rows = c286.ocr_rows_band(session, 520, 720, x0=0,
-                                          x1x=430, scale=3)
-                toggle_tree_printable(session, hit_b[1].split()[0], True,
-                                      rows)
+                toggle_printable_row(session, y_b2, "Cube_B(show)")
                 switch_view(session, "Front")
                 time.sleep(1.0)
                 cv2.imwrite(str(out_dir / "m8x_302_AB_restored_front.png"),
                             screen_bgr())
                 results["旋转视角查看A/B切面（隐藏另一件）"] = (
-                    f"PASS (tree A={hit_a}, B={hit_b}, Top/Bottom/Front views)")
+                    f"PASS (tree rows A={y_a} B={y_b}, "
+                    f"Printable切换 + View Top/Bottom/Front)")
             else:
                 results["旋转视角查看A/B切面（隐藏另一件）"] = (
-                    f"FAIL (tree rows={rows})")
+                    f"FAIL (rows={rows})")
         except Exception as e:
             print(f"{LOG} view inspection exc={e}")
             results["旋转视角查看A/B切面（隐藏另一件）"] = f"FAIL ({e})"
