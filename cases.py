@@ -509,7 +509,7 @@ CASES: dict[str, dict] = {
     "m8x_302_cut_dovetail_preview_consistency": {
         "file": "tests/plate_combo/m8x_302_cut_dovetail_preview_consistency.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #302 待录屏确认
+        "suite": "regression", "enabled": True,  # #302 已录屏确认
     },
     "m8x_264_overhang_speed_combo": {
         "file": "tests/plate_combo/m8x_264_overhang_speed_combo.py",
