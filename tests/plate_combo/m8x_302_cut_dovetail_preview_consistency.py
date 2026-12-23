@@ -120,11 +120,20 @@ def read_spacing(session):
 
 
 def read_count(session):
-    toks = ocr_box((1320, 410, 1406, 434))
-    for t in toks:
-        d = re.sub(r"\D", "", t)
-        if d:
-            return int(d)
+    ws = panel_words(session)
+    toks = [w[0] for w in ws]
+    for i, t in enumerate(toks):
+        if t.lower().startswith("count"):
+            for nxt in toks[i + 1:i + 4]:
+                m = re.search(r"\d+", nxt)
+                if m:
+                    return int(float(m.group(0)))
+    for t in ocr_box((1320, 410, 1406, 434)):
+        m = re.search(r"\d+", t)
+        if m:
+            v = int(float(m.group(0)))
+            if 1 <= v <= 20:
+                return v
     return None
 
 
