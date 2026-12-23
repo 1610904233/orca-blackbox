@@ -21,7 +21,7 @@ def main():
         t.undo(s); time.sleep(1.0)
         print(f"{LOG} move={t.move_plain_to(s,145.0)}")
         print(f"{LOG} reassemble={t.assemble(s)[0]} info={t.info_fields(s)}")
-        t.CUBE_L=(1155,527); t.CUBE_R=(1205,527)
+        t.CUBE_L=(1160,527); t.CUBE_R=(1198,527)
         r=t.do_boolean(s,"difference"); print(f"{LOG} difference info={r['info']} words={r['words']}")
         res=t.inspect_children(s,"difference") if hasattr(t,"inspect_children") else None
         print(f"{LOG} inspect diff={res}")
