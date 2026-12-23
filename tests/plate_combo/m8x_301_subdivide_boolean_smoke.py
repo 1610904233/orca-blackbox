@@ -32,6 +32,12 @@
 #       Difference（移动后）：Size 47×27×27 Volume 27830 Triangles 78；
 #       Intersection（移动后）：Size 27×27×27 Volume 21390.3 Triangles 62；
 #     交集后 Objects 树出现子项 `Cube - intersection`；
+#   - 结果后点击 Objects 树子部件高亮校验（Delete input 不勾）：
+#       Difference 树显示 `Cube` + `Cube - difference`；点击原 Cube
+#       = 27×27×27 / 19683 / Tri12，点击结果 = 25×27×27 / 9783.87 / Tri62；
+#       Intersection 树显示 `Cube` + `Cube - intersection`；点击结果
+#       = 2×12.6667×12.6667 / 70.4444 / Tri14；两者几何明显不同，证明
+#       差集/交集确实作用到网格；
 #   - Union/Difference 后先 Esc 关闭残留布尔面板再 Ctrl+Z 撤销，组合体恢复
 #     Triangles 60（Union 后 42×27×27，Difference 后 52×27×27）；三次运算
 #     均无报错/异常；移动部件（显示 Move 面板 X=160 并停顿）后结果体积/
@@ -292,6 +298,38 @@ def move_plain_to(session, target):
     return ok, newx, rows
 
 
+def inspect_children(session, op):
+    """After a boolean op: click Objects-tree input Cube and result child to
+    highlight each part, read their individual mesh info to prove effect."""
+    import m8x_286_flush_destination_combo as c286
+    from harness import winutil
+    rows = c286.ocr_rows_band(session, 580, 720, x0=0, x1x=430, scale=3)
+    print(f"{LOG} {op} tree rows={rows}")
+    orig_y = None
+    res_y = None
+    res_txt = ""
+    for y, txt in rows:
+        low = txt.lower()
+        if orig_y is None and low.strip(" @]|") == "cube":
+            orig_y = y
+        if res_y is None and f"- {op}" in low:
+            res_y = y
+            res_txt = txt
+    print(f"{LOG} {op} tree rows orig_y={orig_y} res_y={res_y} {res_txt!r}")
+    if orig_y is None or res_y is None:
+        return False, None, None, rows
+    winutil.real_click_screen(60, orig_y)
+    time.sleep(0.9)
+    io = info_fields(session)
+    print(f"{LOG} {op} highlight original child: {io}")
+    winutil.real_click_screen(60, res_y)
+    time.sleep(0.9)
+    ir = info_fields(session)
+    print(f"{LOG} {op} highlight result child: {ir}")
+    time.sleep(1.0)
+    return True, io, ir, rows
+
+
 def close_panel(session):
     for _ in range(3):
         if panel_visible(session):
@@ -410,6 +448,25 @@ def main() -> int:
         time.sleep(2.0)
         # --- Difference on moved pair (135/160) ---
         ok_d, _rd, _id = check_op("difference")
+        insp_ok_d, io_d, ir_d, _rows_d = inspect_children(session, "difference")
+        diff_child_ok = bool(
+            insp_ok_d and io_d and ir_d
+            and io_d.get("tri") == 12
+            and abs((io_d.get("vol") or 0) - 19683.0) <= 20.0
+            and ir_d.get("tri") == 62
+            and ir_d.get("vol") is not None
+            and abs(ir_d["vol"] - 9783.87) <= 20.0
+            and ir_d.get("size") is not None
+            and all(abs(x - y) <= 1.0
+                    for x, y in zip(ir_d["size"], (25.0, 27.0, 27.0))))
+        results["difference后点击部件高亮/结果网格"] = (
+            f"PASS (原Cube: {io_d.get('size')}/{io_d.get('vol')}/"
+            f"Tri{io_d.get('tri')}; 结果 Cube - difference: "
+            f"{ir_d.get('size')}/{ir_d.get('vol')}/Tri{ir_d.get('tri')}, "
+            f"已点击高亮两部件)"
+            if diff_child_ok else
+            f"FAIL (ok={insp_ok_d}, orig={io_d}, result={ir_d}, "
+            f"rows={_rows_d})")
         close_panel(session)
         undo(session)
         close_panel(session)
@@ -423,6 +480,25 @@ def main() -> int:
 
         # --- Intersection on same moved pair (135/160) ---
         ok_i, _ri, _ii = check_op("intersection")
+        insp_ok_i, io_i, ir_i, _rows_i = inspect_children(session, "intersection")
+        inter_child_ok = bool(
+            insp_ok_i and io_i and ir_i
+            and io_i.get("tri") == 12
+            and abs((io_i.get("vol") or 0) - 19683.0) <= 20.0
+            and ir_i.get("tri") == 14
+            and ir_i.get("vol") is not None
+            and abs(ir_i["vol"] - 70.4444) <= 5.0
+            and ir_i.get("size") is not None
+            and all(abs(x - y) <= 0.3 for x, y in
+                    zip(ir_i["size"], (2.0, 12.6667, 12.6667))))
+        results["intersection后点击部件高亮/结果网格"] = (
+            f"PASS (原Cube: {io_i.get('size')}/{io_i.get('vol')}/"
+            f"Tri{io_i.get('tri')}; 结果 Cube - intersection: "
+            f"{ir_i.get('size')}/{ir_i.get('vol')}/Tri{ir_i.get('tri')}, "
+            f"已点击高亮两部件)"
+            if inter_child_ok else
+            f"FAIL (ok={insp_ok_i}, orig={io_i}, result={ir_i}, "
+            f"rows={_rows_i})")
         close_panel(session)
 
         results["app alive"] = "PASS" if session.alive() else "FAIL"
