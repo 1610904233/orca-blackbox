@@ -34,13 +34,13 @@
 #     交集后 Objects 树出现子项 `Cube - intersection`；
 #   - 结果后点击 Objects 树子部件高亮校验（Delete input 不勾）：
 #       Difference 树显示 `Cube` + `Cube - difference`；点击原 Cube
-#       = 27×27×27 / 19683 / Tri12，点击结果 = 25×27×27 / 9783.87 / Tri62；
-#       Intersection 树显示 `Cube` + `Cube - intersection`；点击结果
-#       = 2×12.6667×12.6667 / 70.4444 / Tri14；两者几何明显不同，证明
-#       差集/交集确实作用到网格；
+#       = 27×27×27 / 19683 / Tri12，点击结果 = 13.51×25.95×25.83 /
+#       3103.89 / Tri78；Intersection 树显示 `Cube` + `Cube - intersection`；
+#       点击结果 = 17.0×27.0×27.0 / 6750.42 / Tri94；两者几何明显不同，
+#       证明差集/交集确实作用到网格；
 #   - Union/Difference 后先 Esc 关闭残留布尔面板再 Ctrl+Z 撤销，组合体恢复
-#     Triangles 60（Union 后 42×27×27，Difference 后 52×27×27）；三次运算
-#     均无报错/异常；移动部件（显示 Move 面板 X=160 并停顿）后结果体积/
+#     Triangles 60（Union 后 42×27×27，Difference 后 37×27×27）；三次运算
+#     均无报错/异常；移动部件（显示 Move 面板 X=145 并停顿）后结果体积/
 #     三角形/外包尺寸均随重叠量变化，证明差集与交集真实生效。
 #
 # 录像: artifacts/shots/m8x_301_subdivide_boolean_smoke/m8x_301_subdivide_boolean_smoke_run.mp4
@@ -242,8 +242,10 @@ def assemble(session):
     return ok, labels, rows
 
 
-def do_boolean(session, op):
+def do_boolean(session, op, cube_l=None, cube_r=None):
     import m7_common as m7
+    cube_l = cube_l or CUBE_L
+    cube_r = cube_r or CUBE_R
     tab_x = TAB_X[op]
     bx, btip = m7.find_slot(session, lambda t: "mesh boolean" in t)
     print(f"{LOG} {op} slot={bx} {btip!r}")
@@ -252,9 +254,9 @@ def do_boolean(session, op):
         time.sleep(1.5)
     hold_click(tab_x, 135, f"{op}_tab")
     hold_click(*PART1_SEL, f"{op}_p1sel")
-    hold_click(*CUBE_L, f"{op}_cubeL")
+    hold_click(*cube_l, f"{op}_cubeL")
     hold_click(*PART2_SEL, f"{op}_p2sel")
-    hold_click(*CUBE_R, f"{op}_cubeR")
+    hold_click(*cube_r, f"{op}_cubeR")
     time.sleep(0.4)
     words = panel_words(session)
     print(f"{LOG} {op} panel words={words}")
@@ -392,13 +394,13 @@ def main() -> int:
         expects = {
             "union": {"size": (42.0, 27.0, 27.0), "vol": 25411.9,
                       "tri": 80},
-            "difference": {"size": (52.0, 27.0, 27.0), "vol": 29466.9,
-                           "tri": 74},
-            "intersection": {"size": (27.0, 27.0, 27.0), "vol": 19753.4,
-                             "tri": 26},
+            "difference": {"size": (37.0, 27.0, 27.0), "vol": 22786.9,
+                           "tri": 90},
+            "intersection": {"size": (27.0, 27.0, 27.0), "vol": 26433.4,
+                             "tri": 106},
         }
-        def check_op(op):
-            res = do_boolean(session, op)
+        def check_op(op, cube_l=None, cube_r=None):
+            res = do_boolean(session, op, cube_l=cube_l, cube_r=cube_r)
             inf = res["info"]
             exp = expects[op]
             sz = inf.get("size")
@@ -427,38 +429,38 @@ def main() -> int:
             if restored.get("tri") == 60 else
             f"FAIL (info={restored})")
 
-        # --- Undo Assemble, move plain Cube 150->160, reassemble (Size 52) ---
+        # --- Undo Assemble, move plain Cube 150->145, reassemble (Size 37) ---
         undo(session)
         time.sleep(0.8)
-        mv_ok, mv_x, _rows = move_plain_to(session, 160.0)
+        mv_ok, mv_x, _rows = move_plain_to(session, 145.0)
         asm2_ok, asm2_labels, _r2 = assemble(session)
         asm2 = info_fields(session)
         moved_ok = bool(mv_ok and asm2_ok and asm2.get("size")
-                        and abs(asm2["size"][0] - 52.0) <= 1.0
+                        and abs(asm2["size"][0] - 37.0) <= 1.0
                         and asm2.get("tri") == 60
                         and abs((asm2.get("vol") or 0) - 29537.3) <= 50)
-        results["做差集/交集前移动一个部件（普通Cube 150→160）"] = (
+        results["做差集/交集前移动一个部件（普通Cube 150→145）"] = (
             f"PASS (X={mv_x}, 重组 Assembly Size={asm2.get('size')} "
             f"Volume={asm2.get('vol')} Triangles={asm2.get('tri')}, "
-            f"重叠2mm)"
+            f"重叠17mm)"
             if moved_ok else
             f"FAIL (mv_ok={mv_ok}, mv_x={mv_x}, asm2={asm2}, "
             f"asm2_ok={asm2_ok}, menu={asm2_labels[:4]})")
 
         time.sleep(2.0)
-        # --- Difference on moved pair (135/160) ---
-        ok_d, _rd, _id = check_op("difference")
+        # --- Difference on moved pair (135/145) ---
+        ok_d, _rd, _id = check_op("difference", (1160, 527), (1198, 527))
         insp_ok_d, io_d, ir_d, _rows_d = inspect_children(session, "difference")
         diff_child_ok = bool(
             insp_ok_d and io_d and ir_d
             and io_d.get("tri") == 12
             and abs((io_d.get("vol") or 0) - 19683.0) <= 20.0
-            and ir_d.get("tri") == 62
+            and ir_d.get("tri") == 78
             and ir_d.get("vol") is not None
-            and abs(ir_d["vol"] - 9783.87) <= 20.0
+            and abs(ir_d["vol"] - 3103.89) <= 20.0
             and ir_d.get("size") is not None
-            and all(abs(x - y) <= 1.0
-                    for x, y in zip(ir_d["size"], (25.0, 27.0, 27.0))))
+            and all(abs(x - y) <= 0.3 for x, y in zip(
+                ir_d["size"], (13.5147, 25.9513, 25.8347))))
         results["difference后点击部件高亮/结果网格"] = (
             f"PASS (原Cube: {io_d.get('size')}/{io_d.get('vol')}/"
             f"Tri{io_d.get('tri')}; 结果 Cube - difference: "
@@ -475,22 +477,22 @@ def main() -> int:
             f"PASS (Assembly Size={restored_d.get('size')} "
             f"Volume={restored_d.get('vol')} Triangles={restored_d.get('tri')})"
             if restored_d.get("tri") == 60 and restored_d.get("size")
-            and abs(restored_d["size"][0] - 52.0) <= 1.0 else
+            and abs(restored_d["size"][0] - 37.0) <= 1.0 else
             f"FAIL (info={restored_d})")
 
-        # --- Intersection on same moved pair (135/160) ---
-        ok_i, _ri, _ii = check_op("intersection")
+        # --- Intersection on same moved pair (135/145) ---
+        ok_i, _ri, _ii = check_op("intersection", (1160, 527), (1198, 527))
         insp_ok_i, io_i, ir_i, _rows_i = inspect_children(session, "intersection")
         inter_child_ok = bool(
             insp_ok_i and io_i and ir_i
             and io_i.get("tri") == 12
             and abs((io_i.get("vol") or 0) - 19683.0) <= 20.0
-            and ir_i.get("tri") == 14
+            and ir_i.get("tri") == 94
             and ir_i.get("vol") is not None
-            and abs(ir_i["vol"] - 70.4444) <= 5.0
+            and abs(ir_i["vol"] - 6750.42) <= 30.0
             and ir_i.get("size") is not None
-            and all(abs(x - y) <= 0.3 for x, y in
-                    zip(ir_i["size"], (2.0, 12.6667, 12.6667))))
+            and all(abs(x - y) <= 0.3 for x, y in zip(
+                ir_i["size"], (16.9958, 26.9956, 26.9975))))
         results["intersection后点击部件高亮/结果网格"] = (
             f"PASS (原Cube: {io_i.get('size')}/{io_i.get('vol')}/"
             f"Tri{io_i.get('tri')}; 结果 Cube - intersection: "
