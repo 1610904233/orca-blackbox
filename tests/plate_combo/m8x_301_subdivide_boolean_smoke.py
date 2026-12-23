@@ -33,9 +33,9 @@
 #       Intersection（移动后）：Size 27×27×27 Volume 21390.3 Triangles 62；
 #     交集后 Objects 树出现子项 `Cube - intersection`；
 #   - Union/Difference 后先 Esc 关闭残留布尔面板再 Ctrl+Z 撤销，组合体恢复
-#     Triangles 60（Union 后 42×27×27，Difference 后 47×27×27）；三次运算
-#     均无报错/异常；移动部件后结果体积/三角形/外包尺寸均随重叠量变化，
-#     证明差集与交集真实生效。
+#     Triangles 60（Union 后 42×27×27，Difference 后 52×27×27）；三次运算
+#     均无报错/异常；移动部件（显示 Move 面板 X=160 并停顿）后结果体积/
+#     三角形/外包尺寸均随重叠量变化，证明差集与交集真实生效。
 #
 # 录像: artifacts/shots/m8x_301_subdivide_boolean_smoke/m8x_301_subdivide_boolean_smoke_run.mp4
 import re
@@ -288,7 +288,7 @@ def move_plain_to(session, target):
         return False, None, rows
     ok, newx = c283.move_x(session, target)
     print(f"{LOG} move plain {found}->{newx} ok={ok}")
-    time.sleep(0.8)
+    time.sleep(2.5)
     return ok, newx, rows
 
 
@@ -354,10 +354,10 @@ def main() -> int:
         expects = {
             "union": {"size": (42.0, 27.0, 27.0), "vol": 25411.9,
                       "tri": 80},
-            "difference": {"size": (47.0, 27.0, 27.0), "vol": 27830.0,
-                           "tri": 78},
-            "intersection": {"size": (27.0, 27.0, 27.0), "vol": 21390.3,
-                             "tri": 62},
+            "difference": {"size": (52.0, 27.0, 27.0), "vol": 29466.9,
+                           "tri": 74},
+            "intersection": {"size": (27.0, 27.0, 27.0), "vol": 19753.4,
+                             "tri": 26},
         }
         def check_op(op):
             res = do_boolean(session, op)
@@ -389,25 +389,26 @@ def main() -> int:
             if restored.get("tri") == 60 else
             f"FAIL (info={restored})")
 
-        # --- Undo Assemble, move plain Cube 150->155, reassemble (Size 47) ---
+        # --- Undo Assemble, move plain Cube 150->160, reassemble (Size 52) ---
         undo(session)
         time.sleep(0.8)
-        mv_ok, mv_x, _rows = move_plain_to(session, 155.0)
+        mv_ok, mv_x, _rows = move_plain_to(session, 160.0)
         asm2_ok, asm2_labels, _r2 = assemble(session)
         asm2 = info_fields(session)
         moved_ok = bool(mv_ok and asm2_ok and asm2.get("size")
-                        and abs(asm2["size"][0] - 47.0) <= 1.0
+                        and abs(asm2["size"][0] - 52.0) <= 1.0
                         and asm2.get("tri") == 60
                         and abs((asm2.get("vol") or 0) - 29537.3) <= 50)
-        results["做差集/交集前移动一个部件（普通Cube 150→155）"] = (
+        results["做差集/交集前移动一个部件（普通Cube 150→160）"] = (
             f"PASS (X={mv_x}, 重组 Assembly Size={asm2.get('size')} "
             f"Volume={asm2.get('vol')} Triangles={asm2.get('tri')}, "
-            f"重叠7mm)"
+            f"重叠2mm)"
             if moved_ok else
             f"FAIL (mv_ok={mv_ok}, mv_x={mv_x}, asm2={asm2}, "
             f"asm2_ok={asm2_ok}, menu={asm2_labels[:4]})")
 
-        # --- Difference on moved pair (135/155) ---
+        time.sleep(2.0)
+        # --- Difference on moved pair (135/160) ---
         ok_d, _rd, _id = check_op("difference")
         close_panel(session)
         undo(session)
@@ -417,10 +418,10 @@ def main() -> int:
             f"PASS (Assembly Size={restored_d.get('size')} "
             f"Volume={restored_d.get('vol')} Triangles={restored_d.get('tri')})"
             if restored_d.get("tri") == 60 and restored_d.get("size")
-            and abs(restored_d["size"][0] - 47.0) <= 1.0 else
+            and abs(restored_d["size"][0] - 52.0) <= 1.0 else
             f"FAIL (info={restored_d})")
 
-        # --- Intersection on same moved pair (135/155) ---
+        # --- Intersection on same moved pair (135/160) ---
         ok_i, _ri, _ii = check_op("intersection")
         close_panel(session)
 
