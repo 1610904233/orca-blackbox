@@ -386,12 +386,22 @@ def main() -> int:
         ok_d, v_d = type_single_char(session, *DEPTH_BOX, "6",
                                      read_depth, 6.0, tag="Depth")
         ok_w, v_w = set_width_slider(session)
+        exp_lower0 = ((v_w or 0.0)
+                      + 2.0 * (v_d or 0.0) / math.tan(
+                          math.radians(DOVETAIL_ANGLES["flap"])))
+
+        def gap_reader(s):
+            sp = read_spacing(s)
+            if sp is not None:
+                return round(sp - exp_lower0, 2)
+            return read_gap(s)
+
         ok_g, v_g = type_single_char(session, *GAP_BOX, "8",
-                                     read_gap, 8.0, tag="Gap")
+                                     gap_reader, 8.0, tag="Gap")
         cnt = read_count(session)
         spc = read_spacing(session)
         print(f"{LOG} values depth={v_d} width={v_w} gap={v_g} "
-              f"count={cnt} spacing={spc}")
+              f"gap_direct={read_gap(session)} count={cnt} spacing={spc}")
 
         # 切割前预览：缩小视图左移，完整显示 3 个燕尾榫与面板
         from harness import winutil
