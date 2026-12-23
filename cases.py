@@ -506,6 +506,11 @@ CASES: dict[str, dict] = {
         "milestone": "m8", "tier": "A",
         "suite": "regression", "enabled": True,  # #301 已录屏确认
     },
+    "m8x_303_cut_plane_offset_validity": {
+        "file": "tests/plate_combo/m8x_303_cut_plane_offset_validity.py",
+        "milestone": "m8", "tier": "A",
+        "suite": "regression", "enabled": False,  # #303 待标定
+    },
     "m8x_302_cut_dovetail_preview_consistency": {
         "file": "tests/plate_combo/m8x_302_cut_dovetail_preview_consistency.py",
         "milestone": "m8", "tier": "A",
