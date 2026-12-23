@@ -371,16 +371,53 @@ def toggle_printable_row(session, y_row, tag):
     return before != after
 
 
-def switch_view(session, row):
-    from harness.anchors import VIEW_DIFF_THRESHOLD, viewport_diff
-    from m1_minimal_loop import capture_bgr
-    import m3i_view_menu as vmenu
-    base = capture_bgr(session)
-    ok = vmenu.switch_view(session, row, base, label=f"view-{row.lower()}")
+def focus_viewport(session):
+    from harness import winutil
+    winutil.force_set_foreground(session.hwnd)
+    time.sleep(0.2)
+    winutil.user32.SetCursorPos(700, 700)
+    time.sleep(0.2)
+    winutil.real_click_screen(700, 700, hold_ms=100)
+    time.sleep(0.5)
+
+
+def ctrl_view(session, vk):
+    """Ctrl + 1/2/3/4/5/6 = Top/Bottom/Front/Rear/Left/Right (GLCanvas3D)."""
+    from harness import winutil
+    focus_viewport(session)
+    winutil.user32.keybd_event(0x11, 0, 0, 0)
+    time.sleep(0.06)
+    winutil.user32.keybd_event(vk, 0, 0, 0)
+    time.sleep(0.06)
+    winutil.user32.keybd_event(vk, 0, 2, 0)
+    time.sleep(0.06)
+    winutil.user32.keybd_event(0x11, 0, 2, 0)
+    time.sleep(1.4)
+
+
+def orbit_drag(session, dx, dy=0, steps=18):
+    """Right-drag orbit in the viewport."""
+    from harness import winutil
+    winutil.force_set_foreground(session.hwnd)
+    time.sleep(0.2)
+    x0, y0 = 750, 500
+    x1, y1 = x0 + dx, y0 + dy
+    winutil.user32.SetCursorPos(x0, y0)
+    time.sleep(0.2)
+    winutil.user32.mouse_event(0x0008, 0, 0, 0, 0)
+    time.sleep(0.1)
+    for i in range(1, steps + 1):
+        winutil.user32.SetCursorPos(x0 + (x1 - x0) * i // steps,
+                                    y0 + (y1 - y0) * i // steps)
+        time.sleep(0.05)
+    time.sleep(0.1)
+    winutil.user32.mouse_event(0x0010, 0, 0, 0, 0)
     time.sleep(1.2)
-    print(f"{LOG} view {row} ok={ok} diff={viewport_diff(capture_bgr(session), base):.1f}"
-          f" thr={VIEW_DIFF_THRESHOLD}")
-    return ok
+
+
+def img_diff(a, b):
+    import numpy as np
+    return float(np.abs(a.astype(int) - b.astype(int)).mean())
 
 
 def main() -> int:
@@ -555,35 +592,46 @@ def main() -> int:
             c286.click_scope(session, "Objects")
             time.sleep(1.5)
             rows = find_printable_rows(session)
-            cv2.imwrite(str(out_dir / "m8x_302_objects_tree.png"),
-                        screen_bgr())
+            img_tree = screen_bgr()
+            cv2.imwrite(str(out_dir / "m8x_302_objects_tree.png"), img_tree)
             if len(rows) >= 2:
                 y_a, y_b = rows[0], rows[1]  # tree order: Cube_A, Cube_B
                 print(f"{LOG} tree rows Cube_A y={y_a} Cube_B y={y_b}")
-                toggle_printable_row(session, y_a, "Cube_A(hide)")
-                switch_view(session, "Top")
-                time.sleep(1.5)
-                cv2.imwrite(str(out_dir / "m8x_302_B_cutface_top.png"),
+                # Cube_B cut face: exclude Cube_A (Printable off) + Top view
+                toggle_printable_row(session, y_a, "Cube_A(off)")
+                ctrl_view(session, 0x31)  # Ctrl+1 Top
+                img_b = screen_bgr()
+                cv2.imwrite(str(out_dir / "m8x_302_B_cutface_top.png"), img_b)
+                orbit_drag(session, 120, 0)
+                img_b2 = screen_bgr()
+                cv2.imwrite(str(out_dir / "m8x_302_B_cutface_orbit.png"),
+                            img_b2)
+                # Cube_A cut face: re-enable A, exclude B, Top + orbit
+                toggle_printable_row(session, y_a, "Cube_A(on)")
+                toggle_printable_row(session, y_b, "Cube_B(off)")
+                ctrl_view(session, 0x31)
+                img_a = screen_bgr()
+                cv2.imwrite(str(out_dir / "m8x_302_A_cutface_top.png"), img_a)
+                orbit_drag(session, -120, 0)
+                img_a2 = screen_bgr()
+                cv2.imwrite(str(out_dir / "m8x_302_A_cutface_orbit.png"),
+                            img_a2)
+                toggle_printable_row(session, y_b, "Cube_B(on)")
+                ctrl_view(session, 0x31)
+                cv2.imwrite(str(out_dir / "m8x_302_AB_restored_top.png"),
                             screen_bgr())
-                toggle_printable_row(session, y_a, "Cube_A(show)")
-                rows2 = find_printable_rows(session)
-                y_b2 = rows2[1] if len(rows2) >= 2 else y_b
-                toggle_printable_row(session, y_b2, "Cube_B(hide)")
-                switch_view(session, "Bottom")
-                time.sleep(1.5)
-                cv2.imwrite(str(out_dir / "m8x_302_A_cutface_bottom.png"),
-                            screen_bgr())
-                toggle_printable_row(session, y_b2, "Cube_B(show)")
-                switch_view(session, "Front")
-                time.sleep(1.0)
-                cv2.imwrite(str(out_dir / "m8x_302_AB_restored_front.png"),
-                            screen_bgr())
+                dab = img_diff(img_a, img_b)
+                dorb = img_diff(img_b2, img_b)
                 results["旋转视角查看A/B切面（隐藏另一件）"] = (
                     f"PASS (tree rows A={y_a} B={y_b}, "
-                    f"Printable切换 + View Top/Bottom/Front)")
+                    f"Cut face view diff A/B={dab:.1f}, orbit diff={dorb:.1f}; "
+                    f"Top view + right-drag orbit for both parts)"
+                    if dab > 1.0 and dorb > 0.5 else
+                    f"FAIL (tree rows A={y_a} B={y_b}, A/B diff={dab:.2f}, "
+                    f"orbit diff={dorb:.2f})")
             else:
                 results["旋转视角查看A/B切面（隐藏另一件）"] = (
-                    f"FAIL (rows={rows})")
+                    f"FAIL (rows={rows}, img={img_tree.shape})")
         except Exception as e:
             print(f"{LOG} view inspection exc={e}")
             results["旋转视角查看A/B切面（隐藏另一件）"] = f"FAIL ({e})"
