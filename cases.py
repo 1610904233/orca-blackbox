@@ -514,7 +514,7 @@ CASES: dict[str, dict] = {
     "m8x_304_version_upgrade_user_preset": {
         "file": "tests/plate_combo/m8x_304_version_upgrade_user_preset.py",
         "milestone": "m8", "tier": "A",
-        "suite": "regression", "enabled": False,  # #304 待确认
+        "suite": "regression", "enabled": True,  # #304 已录屏确认
     },
     "m8x_302_cut_dovetail_preview_consistency": {
         "file": "tests/plate_combo/m8x_302_cut_dovetail_preview_consistency.py",
