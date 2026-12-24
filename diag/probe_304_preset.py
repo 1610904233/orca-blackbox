@@ -113,11 +113,16 @@ def main():
             mdu._send_chars(name)
             time.sleep(0.4)
             print(f"{LOG} name edit after typing={winutil.edit_text(eh)!r}")
-        rr, _rh = m5g.dialog_child_exact(cand, "User Preset")
+        def child_exact(hwnd, text):
+            for t2, r2, h2 in export_util._children_texts(hwnd):
+                if t2.strip() == text and winutil.user32.IsWindowVisible(h2):
+                    return r2, h2
+            return None, None
+        rr, _rh = child_exact(cand[3], "User Preset")
         print(f"{LOG} User Preset radio={rr}")
         if rr:
             click((rr[0] + rr[2]) // 2, (rr[1] + rr[3]) // 2, 80, 0.5)
-        okr, _okh = m5g.dialog_child_exact(cand, "OK")
+        okr, _okh = child_exact(cand[3], "OK")
         print(f"{LOG} OK={okr}")
         if okr:
             click((okr[0] + okr[2]) // 2, (okr[1] + okr[3]) // 2, 80, 3.0)
