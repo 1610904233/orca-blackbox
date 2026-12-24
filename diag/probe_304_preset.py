@@ -52,11 +52,20 @@ def main():
     def dump_dir(tag):
         root = datadir / "user" / "default" / "filament"
         files = sorted(root.rglob("*")) if root.exists() else []
-        print(f"{LOG} [{tag}] filament user dir={root} exists={root.exists()} n={len(files)}")
+        print(f"{LOG} [{tag}] filament user dir exists={root.exists()} n={len(files)}")
         for p in files:
             if p.is_file():
                 print(f"{LOG} [{tag}]   {p.name} size={p.stat().st_size}")
         return files
+
+    def list_pid_windows(session, skip=()):
+        out = []
+        for h, p in winutil.enum_windows():
+            if p != session.pid or h in skip:
+                continue
+            out.append((h, winutil.window_class(h), winutil.window_title(h),
+                        winutil.window_rect(h)))
+        return out
 
     def open_editor(session, slot):
         slots = m8.wait_slots(session)
@@ -67,30 +76,51 @@ def main():
         r = hit["picker"]
         cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
         print(f"{LOG} slot{slot} picker rect={r} center=({cx},{cy})")
-        # try direct screen coords first (PITFALLS 21.2), then client_to_screen variant
-        tries = [("screen", cx, cy),
-                 ("c2s", *winutil.client_to_screen(session.hwnd, cx, cy))]
-        for tag, sx, sy in tries:
-            click(sx, sy, 100, 1.2)
-            menu = export_util.wait_toplevel(session.pid, lambda c, t, r2: c == "#32768", timeout_s=2.5)
-            print(f"{LOG} picker click {tag} ({sx},{sy}) menu={menu}")
-            if menu:
-                mr = menu[2]
-                click(mr[0] + 20, mr[1] + 12, 80, 1.5)
-                dlg = export_util.wait_toplevel(
-                    session.pid,
-                    lambda c, t, r2: c == "#32770" and "material" in (t or "").lower(),
-                    timeout_s=6.0)
-                print(f"{LOG} editor dialog={dlg}")
-                return dlg, slots
-            m7.dismiss_menus(session); time.sleep(0.8)
+        click(cx, cy, 100, 1.2)
+        menu = export_util.wait_toplevel(session.pid, lambda c, t, r2: c == "#32768", timeout_s=2.5)
+        print(f"{LOG} picker click menu={menu}")
+        if menu:
+            mr = menu[2]
+            click(mr[0] + 20, mr[1] + 12, 80, 1.5)
+            dlg = export_util.wait_toplevel(
+                session.pid,
+                lambda c, t, r2: c == "#32770" and "material" in (t or "").lower(),
+                timeout_s=6.0)
+            print(f"{LOG} editor dialog={dlg}")
+            return dlg, slots
+        m7.dismiss_menus(session)
         return None, slots
 
-    def find_edit_child(dlg):
-        for t, r, h in export_util._children_texts(dlg[3]):
+    def find_edit_child(hwnd):
+        for t, r, h in export_util._children_texts(hwnd):
             if winutil.window_class(h) == "Edit" and winutil.user32.IsWindowVisible(h):
                 return r, h
         return None, None
+
+    def handle_save_dialog(session, cand, name):
+        for t2, r2, h2 in export_util._children_texts(cand[3]):
+            print(f"{LOG}   child {winutil.window_class(h2)!r} {t2!r} {r2} "
+                  f"vis={bool(winutil.user32.IsWindowVisible(h2))}")
+        er, eh = find_edit_child(cand[3])
+        print(f"{LOG} name edit rect={er} hwnd={eh} text={winutil.edit_text(eh) if eh else None!r}")
+        if eh:
+            winutil.force_set_foreground(cand[3]); time.sleep(0.3)
+            click((er[0] + er[2]) // 2, (er[1] + er[3]) // 2, 80, 0.4)
+            mdu._send_keys([(0x11, False), (0x41, False), (0x41, True), (0x11, True)])
+            time.sleep(0.15)
+            mdu._send_keys([(0x2E, False), (0x2E, True)])
+            time.sleep(0.2)
+            mdu._send_chars(name)
+            time.sleep(0.4)
+            print(f"{LOG} name edit after typing={winutil.edit_text(eh)!r}")
+        rr, _rh = m5g.dialog_child_exact(cand, "User Preset")
+        print(f"{LOG} User Preset radio={rr}")
+        if rr:
+            click((rr[0] + rr[2]) // 2, (rr[1] + rr[3]) // 2, 80, 0.5)
+        okr, _okh = m5g.dialog_child_exact(cand, "OK")
+        print(f"{LOG} OK={okr}")
+        if okr:
+            click((okr[0] + okr[2]) // 2, (okr[1] + okr[3]) // 2, 80, 3.0)
 
     def save_filament_as(session, dlg, name):
         kids = export_util._children_texts(dlg[3])
@@ -99,46 +129,23 @@ def main():
                  and (r[2] - r[0]) in range(14, 20) and (r[3] - r[1]) in range(24, 30)
                  and r[1] < dlg[2][1] + 90]
         print(f"{LOG} editor icon buttons={[(r, bool(winutil.user32.IsWindowEnabled(h))) for r, h in icons]}")
-        for r, h in sorted(icons, key=lambda c: -c[0][0]):
+        # prefer floppy (around x=1184) then others right-to-left
+        icons.sort(key=lambda c: (abs(((c[0][0] + c[0][2]) // 2) - 1184), -c[0][0]))
+        for r, h in icons:
             cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
-            click(cx, cy, 80, 1.4)
-            cand = export_util.wait_toplevel(
-                session.pid, lambda c, t, r2: c == "#32770" and r2 != dlg[2], timeout_s=3.0)
-            if not cand:
-                continue
-            ctxt = " ".join(t.strip().lower() for t, _r, _h in export_util._children_texts(cand[3]))
-            print(f"{LOG} new dlg title={cand[1]!r} rect={cand[2]} ctxt={ctxt[:180]!r}")
-            if "save filament" in ctxt or "filament as" in ctxt or "user preset" in ctxt:
-                for t2, r2, h2 in export_util._children_texts(cand[3]):
-                    print(f"{LOG}   child {winutil.window_class(h2)!r} {t2!r} {r2} "
-                          f"vis={bool(winutil.user32.IsWindowVisible(h2))}")
-                er, eh = find_edit_child(cand)
-                print(f"{LOG} name edit rect={er} hwnd={eh} text={winutil.edit_text(eh) if eh else None!r}")
-                if eh:
-                    winutil.force_set_foreground(cand[3]); time.sleep(0.3)
-                    click((er[0] + er[2]) // 2, (er[1] + er[3]) // 2, 80, 0.4)
-                    mdu._send_keys([(0x11, False), (0x41, False), (0x41, True), (0x11, True)])
-                    time.sleep(0.15)
-                    mdu._send_keys([(0x2E, False), (0x2E, True)])
-                    time.sleep(0.2)
-                    mdu._send_chars(name)
-                    time.sleep(0.4)
-                    print(f"{LOG} name edit after typing={winutil.edit_text(eh)!r}")
-                rr, _rh = m5g.dialog_child_exact(cand, "User Preset")
-                print(f"{LOG} User Preset radio={rr}")
-                if rr:
-                    click((rr[0] + rr[2]) // 2, (rr[1] + rr[3]) // 2, 80, 0.5)
-                okr, _okh = m5g.dialog_child_exact(cand, "OK")
-                print(f"{LOG} OK={okr}")
-                if okr:
-                    click((okr[0] + okr[2]) // 2, (okr[1] + okr[3]) // 2, 80, 3.0)
-                print(f"{LOG} save dialog still visible={bool(winutil.user32.IsWindowVisible(cand[3]))}")
+            print(f"{LOG} click editor icon at ({cx},{cy}) rect={r}")
+            click(cx, cy, 80, 1.8)
+            newwins = list_pid_windows(session, skip=(session.hwnd, dlg[3]))
+            print(f"{LOG} after icon click new_windows={newwins}")
+            if newwins:
+                shot("p304_old_save_dialog.png")
+                h2, cls2, title2, rect2 = newwins[0]
+                cand = (cls2, title2, rect2, h2)
+                ctxt = " ".join(t.strip().lower() for t, _r, _h in export_util._children_texts(h2))
+                print(f"{LOG} candidate dlg title={title2!r} ctxt={ctxt[:200]!r}")
+                handle_save_dialog(session, cand, name)
+                print(f"{LOG} save dialog visible after OK={bool(winutil.user32.IsWindowVisible(h2))}")
                 return cand
-            # not the one: cancel
-            for t2, r2, h2 in export_util._children_texts(cand[3]):
-                if t2.strip().lower() in ("cancel", "取消"):
-                    click((r2[0] + r2[2]) // 2, (r2[1] + r2[3]) // 2, 80, 0.8)
-                    break
         return None
 
     # ---------- old 2.4.2: create custom user filament preset ----------
@@ -199,19 +206,25 @@ def main():
             print(f"{LOG} [new] click slot1 combo at ({cx},{cy}) rect={r}")
             click(cx, cy, 100, 1.8)
             shot("p304_new_combo1.png")
-            wins = [(c, t, rr, h) for c, t, rr, h in winutil.enum_windows()
-                    if winutil.user32.IsWindowVisible(h)]
-            for c, t, rr, h in wins:
-                if h != session.hwnd and (rr[2] - rr[0]) > 60 and (rr[3] - rr[1]) > 30:
-                    print(f"{LOG} [new] win cls={c!r} title={t!r} rect={rr}")
-            img = shot("p304_new_combo1.png")
+            for h, cls, t, rr in list_pid_windows(session):
+                print(f"{LOG} [new] win cls={cls!r} title={t!r} rect={rr}")
+            img = shot(None)
             ws = mdu.ocr_words_img(img, scale=2, psm=6)
             toks = [w[0] for w in ws]
-            print(f"{LOG} [new] screen ocr hit={[t for t in toks if PRESET_NAME.lower() in t.lower()]}")
-            print(f"{LOG} [new] screen ocr kw={[t for t in toks if any(k in t.lower() for k in ('user','custom','preset','z304'))][:60]}")
-            # try hovering/clicking 'User presets' / 'Custom' if present
-            hits = [w for w in ws if 'custom' in w[0].lower() or 'user' in w[0].lower()]
-            print(f"{LOG} [new] user/custom rows={hits[:10]}")
+            print(f"{LOG} [new] ocr hit={[t for t in toks if PRESET_NAME.lower() in t.lower()]}")
+            print(f"{LOG} [new] ocr kw={[t for t in toks if any(k in t.lower() for k in ('user','custom','preset','z304'))][:80]}")
+            left = [(w[0], w[1], w[2]) for w in ws if w[1] < 520 and 300 < w[2] < 800]
+            print(f"{LOG} [new] left tokens={[t for t, _x, _y in left][:80]}")
+            # scroll the left column down and look for user presets
+            winutil.user32.SetCursorPos(150, 650); time.sleep(0.2)
+            for step in range(4):
+                winutil.real_wheel_screen(150, 650, -3); time.sleep(0.6)
+                im2 = shot(f"p304_new_combo_scroll{step + 1}.png")
+                ws2 = mdu.ocr_words_img(im2, scale=2, psm=6)
+                toks2 = [w[0] for w in ws2]
+                hit2 = [t for t in toks2 if PRESET_NAME.lower() in t.lower()]
+                kw2 = [t for t in toks2 if any(k in t.lower() for k in ('user','custom','z304'))]
+                print(f"{LOG} [new] scroll{step + 1} hit={hit2} kw={kw2[:20]}")
             winutil.user32.keybd_event(0x1B, 0, 0, 0); time.sleep(0.06)
             winutil.user32.keybd_event(0x1B, 0, 2, 0); time.sleep(0.5)
         else:
