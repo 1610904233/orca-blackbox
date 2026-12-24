@@ -186,15 +186,18 @@ def main() -> int:
         return [w for w in pid_windows(session)
                 if w[1] == "wxWindowNR" and (w[2] or "").lower() == "panel"]
 
-    def close_popups(session):
-        for _ in range(3):
+    def close_popups(session, combo_rect=None):
+        # process/machine lists close on ESC; the two-column filament picker
+        # only closes when its combo is clicked again (probe_304_close).
+        for _ in range(2):
             if not popup_panels(session):
                 break
             winutil.force_set_foreground(session.hwnd); time.sleep(0.2)
             winutil.user32.keybd_event(0x1B, 0, 0, 0); time.sleep(0.08)
             winutil.user32.keybd_event(0x1B, 0, 2, 0); time.sleep(0.5)
-        if popup_panels(session):
-            click(480, 900, 80, 0.8)
+        if popup_panels(session) and combo_rect:
+            click((combo_rect[0] + combo_rect[2]) // 2,
+                  (combo_rect[1] + combo_rect[3]) // 2, 100, 0.9)
         ok = not popup_panels(session)
         print(f"{LOG} popups closed={ok} remaining={[(w[1], w[2], w[3]) for w in popup_panels(session)]}")
         return ok
@@ -464,7 +467,7 @@ def main() -> int:
                 fil_found = [t for t in toks2 if FIL_NAME.lower() in t.lower()]
                 fil_detail = (f"custom@({px},{py}), left="
                               f"{[w[0] for w in ws2 if w[1] < 320 and 430 < w[2] < 900][:24]}")
-            close_popups(session)
+            close_popups(session, r)
         results["新版本耗材列表包含 Z304USERFIL（选择框 User presets→Custom）"] = (
             f"PASS (OCR={fil_found[0]!r}; {fil_detail}; screenshot=m8x_304_new_filament_picker.png)"
             if fil_found else f"FAIL (found={fil_found}; {fil_detail})")
@@ -488,7 +491,7 @@ def main() -> int:
             proc_kw = [t for t in toks if any(k in t.lower() for k in ("user", "presets", "system"))][:20]
             proc_detail = f"kw={proc_kw}"
             print(f"{LOG} [new] process list hit={proc_found} kw={proc_kw}")
-            close_popups(session)
+            close_popups(session, prec)
         results["新版本工艺列表包含 Z304PROCESS（Process 组合框→User presets）"] = (
             f"PASS (OCR={proc_found[0]!r}; {proc_detail}; screenshot=m8x_304_new_process_list.png)"
             if proc_found else f"FAIL (found={proc_found}; {proc_detail})")
@@ -512,7 +515,7 @@ def main() -> int:
             mach_kw = [t for t in toks if any(k in t.lower() for k in ("user", "presets", "snapmaker"))][:20]
             mach_detail = f"combo={mcombo}, kw={mach_kw}"
             print(f"{LOG} [new] machine list hit={mach_found} kw={mach_kw}")
-            close_popups(session)
+            close_popups(session, mcombo)
         results["新版本机器列表包含 Z304MACHINE（Printer 组合框→User presets）"] = (
             f"PASS (OCR={mach_found[0]!r}; {mach_detail}; screenshot=m8x_304_new_machine_list.png)"
             if mach_found else f"FAIL (found={mach_found}; {mach_detail})")
