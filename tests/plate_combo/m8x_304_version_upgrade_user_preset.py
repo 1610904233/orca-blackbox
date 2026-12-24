@@ -50,7 +50,9 @@ EXP_INHERITS = "Generic PETG @U1 0.8 nozzle"
 
 def patch_archiver(tag):
     from harness import shot_archive
-    orig = shot_archive.start_archiver
+    if not hasattr(shot_archive, "_orig_start_archiver"):
+        shot_archive._orig_start_archiver = shot_archive.start_archiver
+    orig = shot_archive._orig_start_archiver
 
     def named(session, name, interval=3.0, out_root=None):
         return orig(session, f"{name}_{tag}", interval=interval, out_root=out_root)
